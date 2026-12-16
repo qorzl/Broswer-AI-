@@ -830,6 +830,8 @@ export function App() {
                         BrowserLLM is an experimental, small AI model and may give incorrect, incomplete, or misleading answers. It is not a substitute for professional medical, legal, or financial advice. Verify important information with reliable sources before acting on it.
                         <br/><br/>
                         Use your own judgment; you are responsible for decisions and actions based on its responses. Avoid entering sensitive personal information.
+                        <br/><br/>
+                        I did not create the underlying AI model. Credit for the model goes to its creators.
                     </Typography>
                     <FormControlLabel
                         control={
