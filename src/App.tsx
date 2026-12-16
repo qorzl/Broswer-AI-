@@ -7,17 +7,13 @@ import {
     Button,
     Checkbox,
     Chip,
-    CircularProgress,
     CssBaseline,
     Dialog,
     Divider,
     Drawer,
-    FormControl,
     FormControlLabel,
     IconButton,
-    MenuItem,
     Paper,
-    Select,
     Slider,
     TextField,
     ThemeProvider,
@@ -31,38 +27,8 @@ import Markdown from "react-markdown";
 import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
 
-const DEFAULT_MODEL_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
-const MODEL_STORAGE_KEY = 'browserllm_selected_model';
-const MODEL_OPTIONS = [
-    {
-        id: DEFAULT_MODEL_ID,
-        label: 'Llama 3.2 · 1B',
-        description: 'Smallest and fastest',
-        memoryMB: 879,
-        supportsImages: false,
-    },
-    {
-        id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC',
-        label: 'Llama 3.2 · 3B',
-        description: 'Larger general-purpose model',
-        memoryMB: 2264,
-        supportsImages: false,
-    },
-    {
-        id: 'Qwen3-4B-q4f16_1-MLC',
-        label: 'Qwen 3 · 4B',
-        description: 'Larger general-purpose model',
-        memoryMB: 3432,
-        supportsImages: false,
-    },
-    {
-        id: 'Phi-3.5-vision-instruct-q4f16_1-MLC',
-        label: 'Phi 3.5 Vision · 4B',
-        description: 'Can understand images; requires more memory',
-        memoryMB: 4522,
-        supportsImages: true,
-    },
-];
+const MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+const MODEL_SIZE_MB = 664;
 const APPEARANCE_STORAGE_KEY = 'browserllm_appearance';
 const DISCLAIMER_STORAGE_KEY = 'browserllm_disclaimer_hidden';
 const DEFAULT_APPEARANCE = {
@@ -96,27 +62,7 @@ type ImagePreview = {
     id: string;
     name: string;
     url: string;
-    file: File;
 };
-
-function getDownloadedModels(): string[] {
-    const stored = localStorage.getItem('downloaded_models');
-    if (!stored) return [];
-    try {
-        const parsed: unknown = JSON.parse(stored);
-        return Array.isArray(parsed)
-            ? parsed.filter((model): model is string => typeof model === 'string')
-            : [];
-    } catch (error) {
-        console.error('Could not read the saved downloaded-model list:', error);
-        return [];
-    }
-}
-
-function readSelectedModel(): string {
-    const stored = localStorage.getItem(MODEL_STORAGE_KEY);
-    return MODEL_OPTIONS.find(model => model.id === stored)?.id ?? DEFAULT_MODEL_ID;
-}
 
 function readAppearance(): Appearance {
     const stored = localStorage.getItem(APPEARANCE_STORAGE_KEY);
@@ -158,14 +104,8 @@ export function App() {
     const [pendingImages, setPendingImages] = useState<ImagePreview[]>([]);
     const [imagesByMessage, setImagesByMessage] = useState<Record<number, ImagePreview[]>>({});
     const [isGenerating, setIsGenerating] = useState(false);
-    const [selectedModel, setSelectedModel] = useState(readSelectedModel);
-    const [activeModelId, setActiveModelId] = useState<string | null>(null);
-    const [isModelLoading, setIsModelLoading] = useState(false);
-    const [modelLoadError, setModelLoadError] = useState('');
     const [conversationFeedback, setConversationFeedback] = useState('');
-    const [alreadyFromCache] = useState(
-        () => getDownloadedModels().includes(readSelectedModel()),
-    );
+    const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [offlineInfoOpen, setOfflineInfoOpen] = useState(false);
@@ -188,8 +128,6 @@ export function App() {
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const imageUrlsRef = useRef(new Set<string>());
-    const activeModel = MODEL_OPTIONS.find(model => model.id === activeModelId);
-    const chosenModel = MODEL_OPTIONS.find(model => model.id === selectedModel) ?? MODEL_OPTIONS[0];
 
     useEffect(() => {
         localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
@@ -218,12 +156,24 @@ export function App() {
         if (!('caches' in window)) {
             dispatch(setCriticalError('Cache API is not supported in your browser'));
         }
-        if (!(navigator.storage && navigator.storage.estimate)) {
+        if (navigator.storage && navigator.storage.estimate) {
+            navigator.storage.estimate().then(estimate => {
+                if (estimate) {
+                    const quota = estimate.quota ?? 0;
+                    const usage = estimate.usage ?? 0;
+                    const remainingMb = (quota - usage) / 1024 / 1024;
+                    if (!alreadyFromCache && remainingMb > 10 && remainingMb < MODEL_SIZE_MB) {
+                        dispatch(setCriticalError('Remaining cache storage, that browser allowed is too low'));
+                    }
+                }
+            });
+        } else {
             dispatch(setCriticalError('StorageManager API is not supported in your browser'));
         }
 
-        if (alreadyFromCache) {
-            void loadSelectedModel();
+        if (localStorage.getItem('downloaded_models')) {
+            setAlreadyFromCache(true);
+            downloadModel(MODEL).then(() => setLoadFinished(true));
         }
 
     }, []);
@@ -247,7 +197,7 @@ export function App() {
         const previews = files.map(file => {
             const url = URL.createObjectURL(file);
             imageUrlsRef.current.add(url);
-            return {id: url, name: file.name, url, file};
+            return {id: url, name: file.name, url};
         });
         setPendingImages(current => [...current, ...previews]);
         event.currentTarget.value = '';
@@ -268,40 +218,12 @@ export function App() {
         dispatch(setMessageHistory([]));
     }
 
-    async function loadSelectedModel() {
-        setIsModelLoading(true);
-        setModelLoadError('');
-        setLoadFinished(false);
-        setActiveModelId(null);
-        try {
-            await downloadModel(selectedModel);
-            setActiveModelId(selectedModel);
-            localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
-            setLoadFinished(true);
-        } catch (error) {
-            setModelLoadError(error instanceof Error ? error.message : String(error));
-        } finally {
-            setIsModelLoading(false);
-        }
-    }
-
     function getConversationMarkdown() {
         return messageHistory
             .filter(message => message.role === 'user' || message.role === 'assistant')
             .map(message => {
                 const speaker = message.role === 'assistant' ? 'Assistant' : 'You';
-                const content = typeof message.content === 'string'
-                    ? message.content
-                    : Array.isArray(message.content)
-                        ? [
-                            ...message.content
-                                .filter(part => part.type === 'text')
-                                .map(part => part.text),
-                            ...(message.content.some(part => part.type === 'image_url')
-                                ? ['[Image attachment not included in export]']
-                                : []),
-                        ].join('\n')
-                        : '';
+                const content = typeof message.content === 'string' ? message.content : '';
                 return `## ${speaker}\n\n${content}`;
             })
             .join('\n\n');
@@ -343,10 +265,7 @@ export function App() {
             setPendingImages([]);
         }
         setIsGenerating(true);
-        const imagesForModel = activeModel?.supportsImages
-            ? pendingImages.map(image => image.file)
-            : [];
-        sendPrompt(inputValue.trim(), responseLength, responseTemperature, imagesForModel)
+        sendPrompt(inputValue.trim(), responseLength, responseTemperature)
             .catch(reportGenerationError)
             .finally(() => setIsGenerating(false));
         setInputValue('');
@@ -400,7 +319,7 @@ export function App() {
                                 BrowserLLM
                             </Typography>
                             <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 0.35}}>
-                                {activeModel?.label ?? chosenModel.label}
+                                Llama 3.2 · 1B
                             </Typography>
                         </Box>
                     </Box>
@@ -521,7 +440,7 @@ export function App() {
                                     <Typography sx={{fontSize: 15, fontWeight: 700}}>Set up local AI</Typography>
                                     <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                         {downloadStatus === 'waiting'
-                                            ? `Model files download once · about ${(chosenModel.memoryMB / 1024).toFixed(1)} GB device memory`
+                                            ? `One-time download · ${MODEL_SIZE_MB} MB`
                                             : downloadStatus}
                                     </Typography>
                                 </Box>
@@ -540,45 +459,12 @@ export function App() {
                                     }}
                                 />
                             )}
-                            <FormControl fullWidth size="small" sx={{mb: 1.5}}>
-                                <Select
-                                    value={selectedModel}
-                                    onChange={event => {
-                                        setSelectedModel(event.target.value);
-                                        setModelLoadError('');
-                                    }}
-                                    inputProps={{'aria-label': 'Choose an AI model'}}
-                                    sx={{
-                                        borderRadius: '10px',
-                                        bgcolor: 'rgba(255,255,255,0.035)',
-                                        '& .MuiSelect-select': {fontSize: 12},
-                                    }}
-                                >
-                                    {MODEL_OPTIONS.map(modelOption => (
-                                        <MenuItem key={modelOption.id} value={modelOption.id}>
-                                            {modelOption.label} · ~{(modelOption.memoryMB / 1024).toFixed(1)} GB
-                                        </MenuItem>
-                                    ))}
-                                </Select>
-                            </FormControl>
-                            <Typography sx={{fontSize: 11, lineHeight: 1.5, color: 'text.secondary', mb: 1.5}}>
-                                {chosenModel.description}. Larger models can perform better, but results vary by task and device.
-                                {chosenModel.supportsImages ? ' This model can analyze images.' : ' This model cannot analyze images.'}
-                            </Typography>
-                            {modelLoadError && (
-                                <Typography role="alert" sx={{fontSize: 12, lineHeight: 1.5, color: '#f19999', mb: 1.5}}>
-                                    Could not load this model: {modelLoadError}
-                                </Typography>
-                            )}
-                            {!loadFinished && (
+                            {!alreadyFromCache && downloadStatus === 'waiting' && (
                                 <Button
                                     fullWidth
                                     variant="contained"
-                                    startIcon={isModelLoading
-                                        ? <CircularProgress size={16} color="inherit"/>
-                                        : <Download sx={{fontSize: '18px !important'}}/>}
-                                    disabled={isModelLoading}
-                                    onClick={() => void loadSelectedModel()}
+                                    startIcon={<Download sx={{fontSize: '18px !important'}}/>}
+                                    onClick={() => downloadModel(MODEL).then(() => setLoadFinished(true))}
                                     sx={{
                                         height: 44,
                                         borderRadius: '11px',
@@ -589,7 +475,7 @@ export function App() {
                                         '&:hover': {bgcolor: '#867aff'},
                                     }}
                                 >
-                                    {isModelLoading ? 'Loading model…' : 'Load selected model'}
+                                    Download model
                                 </Button>
                             )}
                             <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mt: 1.5}}>
@@ -681,16 +567,7 @@ export function App() {
                                     </Box>
                                 )}
                                 {/* @ts-ignore */}
-                                <Markdown>
-                                    {typeof message.content === 'string'
-                                        ? message.content
-                                        : Array.isArray(message.content)
-                                            ? message.content
-                                                .filter(part => part.type === 'text')
-                                                .map(part => part.text)
-                                                .join('\n')
-                                            : ''}
-                                </Markdown>
+                                <Markdown>{message.content}</Markdown>
                             </Paper>
                         ))}
                         <div ref={messagesEndRef}/>
@@ -712,9 +589,7 @@ export function App() {
                         {pendingImages.length > 0 && (
                             <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '760px'}}>
                                 <Typography sx={{mb: 0.75, fontSize: 11, color: 'text.secondary'}}>
-                                    {activeModel?.supportsImages
-                                        ? 'Attached images will be sent to the vision model for analysis.'
-                                        : 'Image previews only — the selected model will not analyze them.'}
+                                    Image previews only — Llama 3.2 will not analyze them.
                                 </Typography>
                                 <Box sx={{display: 'flex', gap: 1, overflowX: 'auto'}}>
                                     {pendingImages.map(image => (
@@ -832,50 +707,6 @@ export function App() {
                         >
                             <Close sx={{fontSize: 18}}/>
                         </IconButton>
-                    </Box>
-                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
-                    <Box sx={{mb: 2.5}}>
-                        <Typography sx={{fontSize: 13, fontWeight: 700, mb: 0.5}}>AI model</Typography>
-                        <Typography sx={{fontSize: 11, lineHeight: 1.5, color: 'text.secondary', mb: 1.25}}>
-                            Choose a model. Each one downloads the first time you load it; larger models need more device memory.
-                        </Typography>
-                        <FormControl fullWidth size="small" sx={{mb: 1}}>
-                            <Select
-                                value={selectedModel}
-                                onChange={event => {
-                                    setSelectedModel(event.target.value);
-                                    setModelLoadError('');
-                                }}
-                                inputProps={{'aria-label': 'Choose an AI model'}}
-                                sx={{borderRadius: '10px', bgcolor: 'rgba(255,255,255,0.035)', '& .MuiSelect-select': {fontSize: 12}}}
-                            >
-                                {MODEL_OPTIONS.map(modelOption => (
-                                    <MenuItem key={modelOption.id} value={modelOption.id}>
-                                        {modelOption.label}
-                                    </MenuItem>
-                                ))}
-                            </Select>
-                        </FormControl>
-                        <Typography sx={{fontSize: 11, lineHeight: 1.5, color: 'text.secondary', mb: 1.25}}>
-                            {chosenModel.description}. Approx. {(chosenModel.memoryMB / 1024).toFixed(1)} GB device memory.
-                            {chosenModel.supportsImages ? ' Image analysis supported.' : ' Text only; image attachments are previewed but not analyzed.'}
-                            {' '}Model quality varies by task; larger models are not guaranteed to be better for every question.
-                        </Typography>
-                        {modelLoadError && (
-                            <Typography role="alert" sx={{fontSize: 11, lineHeight: 1.5, color: '#f19999', mb: 1}}>
-                                Could not load this model: {modelLoadError}
-                            </Typography>
-                        )}
-                        <Button
-                            fullWidth
-                            variant="outlined"
-                            disabled={isModelLoading || isGenerating || selectedModel === activeModelId}
-                            onClick={() => void loadSelectedModel()}
-                            startIcon={isModelLoading ? <CircularProgress size={15}/> : <Memory/>}
-                            sx={{borderRadius: '10px', justifyContent: 'flex-start', textTransform: 'none', color: '#aaa2ff', borderColor: 'rgba(158,150,255,0.25)'}}
-                        >
-                            {isModelLoading ? 'Loading model…' : `Load ${chosenModel.label}`}
-                        </Button>
                     </Box>
                     <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
                     <Box sx={{mb: 2.5}}>
@@ -1072,7 +903,7 @@ export function App() {
                             fullWidth
                             variant="outlined"
                             startIcon={<ContentCopy/>}
-                            disabled={messageHistory.length === 0 || isGenerating || isModelLoading}
+                            disabled={messageHistory.length === 0 || isGenerating}
                             onClick={copyConversation}
                             sx={{mb: 1, borderRadius: '10px', justifyContent: 'flex-start', textTransform: 'none', color: 'text.secondary', borderColor: 'rgba(255,255,255,0.12)'}}
                         >
@@ -1082,7 +913,7 @@ export function App() {
                             fullWidth
                             variant="outlined"
                             startIcon={<Download/>}
-                            disabled={messageHistory.length === 0 || isGenerating || isModelLoading}
+                            disabled={messageHistory.length === 0 || isGenerating}
                             onClick={downloadConversation}
                             sx={{mb: 1, borderRadius: '10px', justifyContent: 'flex-start', textTransform: 'none', color: 'text.secondary', borderColor: 'rgba(255,255,255,0.12)'}}
                         >
@@ -1098,7 +929,7 @@ export function App() {
                         fullWidth
                         variant="outlined"
                         startIcon={<DeleteOutline/>}
-                        disabled={messageHistory.length === 0 || isGenerating || isModelLoading}
+                        disabled={messageHistory.length === 0 || isGenerating}
                         onClick={clearConversation}
                         sx={{
                             mb: 2.5,
@@ -1126,9 +957,7 @@ export function App() {
                             <Memory/>
                         </Box>
                         <Box>
-                            <Typography sx={{fontSize: 13, fontWeight: 700}}>
-                                {activeModel?.label ?? chosenModel.label}
-                            </Typography>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Llama 3.2 · 1B</Typography>
                             <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                 {loadFinished ? 'Model ready' : 'Model not loaded'}
                             </Typography>
