@@ -5,11 +5,13 @@ import {
     AppBar,
     Box,
     Button,
+    Checkbox,
     Chip,
     CssBaseline,
     Dialog,
     Divider,
     Drawer,
+    FormControlLabel,
     IconButton,
     Paper,
     Slider,
@@ -28,6 +30,7 @@ import {isWebGPUok} from "./CheckWebGPU.ts";
 const MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const MODEL_SIZE_MB = 664;
 const APPEARANCE_STORAGE_KEY = 'browserllm_appearance';
+const DISCLAIMER_STORAGE_KEY = 'browserllm_disclaimer_hidden';
 const DEFAULT_APPEARANCE = {
     background: '#0a0c10',
     userBubble: '#7668ff',
@@ -90,6 +93,12 @@ export function App() {
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [offlineInfoOpen, setOfflineInfoOpen] = useState(false);
+    const [disclaimerOpen, setDisclaimerOpen] = useState(
+        () => localStorage.getItem(DISCLAIMER_STORAGE_KEY) !== 'true',
+    );
+    const [dontShowDisclaimer, setDontShowDisclaimer] = useState(
+        () => localStorage.getItem(DISCLAIMER_STORAGE_KEY) === 'true',
+    );
     const [responseLength, setResponseLength] = useState(
         () => Number(localStorage.getItem('response_length')) || 1000,
     );
@@ -719,6 +728,71 @@ export function App() {
                     </Box>
                 </Box>
             </Drawer>
+
+            <Dialog
+                open={disclaimerOpen}
+                onClose={() => setDisclaimerOpen(false)}
+                fullWidth
+                maxWidth="xs"
+                PaperProps={{
+                    sx: {
+                        m: 2,
+                        borderRadius: '18px',
+                        bgcolor: '#15181f',
+                        border: '1px solid rgba(255,255,255,0.09)',
+                        backgroundImage: 'none',
+                        boxShadow: '0 24px 80px rgba(0,0,0,0.55)',
+                    },
+                }}
+            >
+                <Box sx={{p: 3}}>
+                    <Typography sx={{fontSize: 18, fontWeight: 760, mb: 1}}>
+                        A quick note about this AI
+                    </Typography>
+                    <Typography sx={{fontSize: 13, lineHeight: 1.65, color: 'text.secondary', mb: 1.5}}>
+                        This AI is not top of the line and may make mistakes. I am not responsible for anything you decide to do based on its responses.
+                    </Typography>
+                    <FormControlLabel
+                        control={
+                            <Checkbox
+                                checked={dontShowDisclaimer}
+                                onChange={(event) => {
+                                    const checked = event.target.checked;
+                                    setDontShowDisclaimer(checked);
+                                    if (checked) {
+                                        localStorage.setItem(DISCLAIMER_STORAGE_KEY, 'true');
+                                    } else {
+                                        localStorage.removeItem(DISCLAIMER_STORAGE_KEY);
+                                    }
+                                }}
+                                size="small"
+                                sx={{color: 'text.secondary', '&.Mui-checked': {color: '#9e96ff'}}}
+                            />
+                        }
+                        label="Don't show this again"
+                        sx={{
+                            mb: 1.5,
+                            color: 'text.secondary',
+                            '& .MuiFormControlLabel-label': {fontSize: 12},
+                        }}
+                    />
+                    <Button
+                        fullWidth
+                        onClick={() => setDisclaimerOpen(false)}
+                        sx={{
+                            height: 44,
+                            borderRadius: '11px',
+                            bgcolor: '#7668ff',
+                            color: '#fff',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            '&:hover': {bgcolor: '#867aff'},
+                        }}
+                    >
+                        I understand
+                    </Button>
+                </Box>
+            </Dialog>
 
             <Dialog
                 open={offlineInfoOpen}
