@@ -46,7 +46,7 @@ export async function downloadModel(name: string) {
     localStorage.setItem('downloaded_models', JSON.stringify([name]));
 }
 
-export async function sendPrompt(message: string, maxTokens = 1000) {
+export async function sendPrompt(message: string, maxTokens = 1000, temperature = 0.7) {
     const messagesHistory = getState(state => state.llm.messageHistory);
     const newUserMessage: ChatCompletionMessageParam = {role: 'user', content: message};
     let updatedHistory = [...messagesHistory, newUserMessage];
@@ -60,6 +60,7 @@ export async function sendPrompt(message: string, maxTokens = 1000) {
         messages: updatedHistory,
         stream: true,
         max_tokens: maxTokens,
+        temperature,
     });
     const response: ChatCompletionMessageParam = {
         role: "assistant",

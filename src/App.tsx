@@ -85,6 +85,13 @@ function readAppearance(): Appearance {
     }
 }
 
+function readNumericSetting(key: string, fallback: number, min: number, max: number): number {
+    const stored = localStorage.getItem(key);
+    if (stored === null) return fallback;
+    const value = Number(stored);
+    return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
 export function App() {
     const {downloadStatus, messageHistory, criticalError} = useTypedSelector(state => state.llm);
     const dispatch = useTypedDispatch();
@@ -100,7 +107,13 @@ export function App() {
         () => localStorage.getItem(DISCLAIMER_STORAGE_KEY) === 'true',
     );
     const [responseLength, setResponseLength] = useState(
-        () => Number(localStorage.getItem('response_length')) || 1000,
+        () => readNumericSetting('response_length', 1000, 256, 2048),
+    );
+    const [responseTemperature, setResponseTemperature] = useState(
+        () => readNumericSetting('response_temperature', 0.7, 0, 1.5),
+    );
+    const [chatFontSize, setChatFontSize] = useState(
+        () => readNumericSetting('chat_font_size', 15, 12, 20),
     );
     const [appearance, setAppearance] = useState<Appearance>(readAppearance);
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -113,6 +126,14 @@ export function App() {
     useEffect(() => {
         localStorage.setItem('response_length', String(responseLength));
     }, [responseLength]);
+
+    useEffect(() => {
+        localStorage.setItem('response_temperature', String(responseTemperature));
+    }, [responseTemperature]);
+
+    useEffect(() => {
+        localStorage.setItem('chat_font_size', String(chatFontSize));
+    }, [chatFontSize]);
 
     useEffect(() => {
         isWebGPUok().then(trueOrError => {
@@ -153,7 +174,7 @@ export function App() {
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
         if (!inputValue.trim() || !loadFinished) return;
-        sendPrompt(inputValue.trim(), responseLength);
+        sendPrompt(inputValue.trim(), responseLength, responseTemperature);
         setInputValue('');
     }
 
@@ -422,6 +443,7 @@ export function App() {
                                     bgcolor: message.role === 'user' ? appearance.userBubble : appearance.assistantBubble,
                                     border: message.role === 'assistant' ? '1px solid rgba(255,255,255,0.07)' : 'none',
                                     color: appearance.messageText,
+                                    fontSize: `${chatFontSize}px`,
                                     '& p': {m: 0, lineHeight: 1.7},
                                     '& p + p': {mt: 1.25},
                                     '& li': {lineHeight: 1.7},
@@ -645,7 +667,7 @@ export function App() {
                             value={responseLength}
                             min={256}
                             max={2048}
-                            step={256}
+                            step={1}
                             onChange={(_, value) => {
                                 if (typeof value === 'number') setResponseLength(value);
                             }}
@@ -661,6 +683,61 @@ export function App() {
                             <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Short</Typography>
                             <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Long</Typography>
                         </Box>
+                    </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{mb: 2.5}}>
+                        <Box sx={{display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 0.5}}>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Creativity</Typography>
+                            <Typography sx={{fontSize: 11, color: 'text.secondary'}}>
+                                {responseTemperature.toFixed(1)}
+                            </Typography>
+                        </Box>
+                        <Typography sx={{fontSize: 11, lineHeight: 1.5, color: 'text.secondary'}}>
+                            Lower is more focused; higher gives more varied answers.
+                        </Typography>
+                        <Slider
+                            aria-label="Creativity"
+                            value={responseTemperature}
+                            min={0}
+                            max={1.5}
+                            step={0.1}
+                            onChange={(_, value) => {
+                                if (typeof value === 'number') setResponseTemperature(value);
+                            }}
+                            valueLabelDisplay="auto"
+                            valueLabelFormat={(value) => value.toFixed(1)}
+                            sx={{
+                                color: '#8f83ff',
+                                px: 0.5,
+                                '& .MuiSlider-thumb': {width: 14, height: 14},
+                            }}
+                        />
+                    </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{mb: 2.5}}>
+                        <Box sx={{display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 0.5}}>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Chat text size</Typography>
+                            <Typography sx={{fontSize: 11, color: 'text.secondary'}}>
+                                {chatFontSize}px
+                            </Typography>
+                        </Box>
+                        <Slider
+                            aria-label="Chat text size"
+                            value={chatFontSize}
+                            min={12}
+                            max={20}
+                            step={1}
+                            onChange={(_, value) => {
+                                if (typeof value === 'number') setChatFontSize(value);
+                            }}
+                            valueLabelDisplay="auto"
+                            valueLabelFormat={(value) => `${value}px`}
+                            sx={{
+                                color: '#8f83ff',
+                                px: 0.5,
+                                '& .MuiSlider-thumb': {width: 14, height: 14},
+                            }}
+                        />
                     </Box>
                     <Button
                         fullWidth
