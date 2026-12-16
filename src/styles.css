@@ -21,7 +21,7 @@ body,
 body {
     background:
         radial-gradient(circle at 50% -20%, rgba(118, 104, 255, 0.07), transparent 32%),
-        #0a0c10;
+        var(--app-background-color, #0a0c10);
     color: #f7f8fa;
 }
 

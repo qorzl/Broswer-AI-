@@ -1,5 +1,5 @@
 import {downloadModel, sendPrompt} from "./LLM.ts";
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useRef, useState, type ChangeEvent} from "react";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
 import {
     AppBar,
@@ -25,6 +25,60 @@ import {isWebGPUok} from "./CheckWebGPU.ts";
 
 const MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const MODEL_SIZE_MB = 664;
+const APPEARANCE_STORAGE_KEY = 'browserllm_appearance';
+const DEFAULT_APPEARANCE = {
+    background: '#0a0c10',
+    userBubble: '#7668ff',
+    assistantBubble: '#15181f',
+    messageText: '#f7f8fa',
+};
+const APPEARANCE_PRESETS = [
+    {name: 'Violet', colors: DEFAULT_APPEARANCE},
+    {
+        name: 'Ocean',
+        colors: {background: '#07151c', userBubble: '#168aad', assistantBubble: '#10232c', messageText: '#ecfaff'},
+    },
+    {
+        name: 'Forest',
+        colors: {background: '#0b1711', userBubble: '#39885b', assistantBubble: '#16231a', messageText: '#f0fff4'},
+    },
+    {
+        name: 'Warm',
+        colors: {background: '#1a1210', userBubble: '#bd684b', assistantBubble: '#291c18', messageText: '#fff5ee'},
+    },
+];
+type Appearance = {
+    background: string;
+    userBubble: string;
+    assistantBubble: string;
+    messageText: string;
+};
+
+function readAppearance(): Appearance {
+    const stored = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (!stored) return DEFAULT_APPEARANCE;
+
+    try {
+        const parsed: unknown = JSON.parse(stored);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new TypeError('Saved appearance settings are not an object');
+        }
+        return Object.fromEntries(
+            Object.keys(DEFAULT_APPEARANCE).map((key) => {
+                const color = (parsed as Record<string, unknown>)[key];
+                return [
+                    key,
+                    typeof color === 'string' && /^#[\da-f]{6}$/i.test(color)
+                        ? color
+                        : DEFAULT_APPEARANCE[key as keyof Appearance],
+                ];
+            }),
+        ) as Appearance;
+    } catch (error) {
+        console.error('Could not read saved appearance settings:', error);
+        return DEFAULT_APPEARANCE;
+    }
+}
 
 export function App() {
     const {downloadStatus, messageHistory, criticalError} = useTypedSelector(state => state.llm);
@@ -35,7 +89,13 @@ export function App() {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [offlineNoticeOpen, setOfflineNoticeOpen] = useState(false);
     const [offlineNoticeSeconds, setOfflineNoticeSeconds] = useState(10);
+    const [appearance, setAppearance] = useState<Appearance>(readAppearance);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
+        document.documentElement.style.setProperty('--app-background-color', appearance.background);
+    }, [appearance]);
 
     useEffect(() => {
         isWebGPUok().then(trueOrError => {
@@ -100,7 +160,13 @@ export function App() {
     return (
         <ThemeProvider theme={darkTheme}>
             <CssBaseline/>
-            <Box sx={{height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden'}}>
+            <Box sx={{
+                height: '100dvh',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                bgcolor: appearance.background,
+            }}>
             <AppBar
                 position="static"
                 elevation={0}
@@ -347,9 +413,9 @@ export function App() {
                                     maxWidth: message.role === 'user' ? '82%' : '100%',
                                     alignSelf: message.role === 'user' ? 'flex-end' : 'stretch',
                                     borderRadius: message.role === 'user' ? '16px 16px 4px 16px' : '14px',
-                                    bgcolor: message.role === 'user' ? '#7668ff' : 'rgba(255,255,255,0.035)',
+                                    bgcolor: message.role === 'user' ? appearance.userBubble : appearance.assistantBubble,
                                     border: message.role === 'assistant' ? '1px solid rgba(255,255,255,0.07)' : 'none',
-                                    color: message.role === 'user' ? '#fff' : 'text.primary',
+                                    color: appearance.messageText,
                                     '& p': {m: 0, lineHeight: 1.7},
                                     '& p + p': {mt: 1.25},
                                     '& li': {lineHeight: 1.7},
@@ -459,6 +525,106 @@ export function App() {
                         >
                             <Close sx={{fontSize: 18}}/>
                         </IconButton>
+                    </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{mb: 2.5}}>
+                        <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.25}}>
+                            <Box>
+                                <Typography sx={{fontSize: 13, fontWeight: 700}}>Personalize chat</Typography>
+                                <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 0.25}}>
+                                    Your choices are saved on this device.
+                                </Typography>
+                            </Box>
+                            <Button
+                                size="small"
+                                onClick={() => setAppearance(DEFAULT_APPEARANCE)}
+                                sx={{textTransform: 'none', fontSize: 11, color: '#aaa2ff'}}
+                            >
+                                Reset
+                            </Button>
+                        </Box>
+                        <Box sx={{display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 0.75, mb: 1.25}}>
+                            {APPEARANCE_PRESETS.map(({name, colors}) => (
+                                <Button
+                                    key={name}
+                                    onClick={() => setAppearance(current => ({...current, ...colors}))}
+                                    sx={{
+                                        minWidth: 0,
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 0.5,
+                                        py: 0.75,
+                                        borderRadius: '9px',
+                                        color: 'text.secondary',
+                                        textTransform: 'none',
+                                        fontSize: 10,
+                                        border: appearance.background === colors.background
+                                            ? '1px solid rgba(158,150,255,0.65)'
+                                            : '1px solid rgba(255,255,255,0.06)',
+                                        bgcolor: 'rgba(255,255,255,0.025)',
+                                    }}
+                                >
+                                    <Box sx={{
+                                        width: '100%',
+                                        height: 15,
+                                        borderRadius: '5px',
+                                        background: `linear-gradient(90deg, ${colors.background} 0 34%, ${colors.assistantBubble} 34% 67%, ${colors.userBubble} 67%)`,
+                                    }}/>
+                                    {name}
+                                </Button>
+                            ))}
+                        </Box>
+                        <Box sx={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1}}>
+                            {([
+                                ['background', 'Background'],
+                                ['userBubble', 'Your messages'],
+                                ['assistantBubble', 'AI messages'],
+                                ['messageText', 'Message text'],
+                            ] as const).map(([key, label]) => (
+                                <Box
+                                    key={key}
+                                    component="label"
+                                    sx={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: 1,
+                                        px: 1.25,
+                                        py: 1,
+                                        borderRadius: '10px',
+                                        bgcolor: 'rgba(255,255,255,0.035)',
+                                        border: '1px solid rgba(255,255,255,0.06)',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <Typography sx={{fontSize: 11, color: 'text.secondary'}}>{label}</Typography>
+                                    <Box
+                                        component="input"
+                                        type="color"
+                                        aria-label={`${label} color`}
+                                        value={appearance[key]}
+                                        onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                                            setAppearance(current => ({
+                                                ...current,
+                                                [key]: event.target.value,
+                                            }));
+                                        }}
+                                        sx={{
+                                            width: 28,
+                                            height: 24,
+                                            p: 0,
+                                            border: 0,
+                                            borderRadius: '6px',
+                                            bgcolor: 'transparent',
+                                            cursor: 'pointer',
+                                            '&::-webkit-color-swatch-wrapper': {p: 0},
+                                            '&::-webkit-color-swatch': {border: '1px solid rgba(255,255,255,0.2)', borderRadius: '5px'},
+                                            '&::-moz-color-swatch': {border: '1px solid rgba(255,255,255,0.2)', borderRadius: '5px'},
+                                        }}
+                                    />
+                                </Box>
+                            ))}
+                        </Box>
                     </Box>
                     <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
                     <Box sx={{display: 'flex', alignItems: 'center', gap: 1.5, mb: 2}}>
