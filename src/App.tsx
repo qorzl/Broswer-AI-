@@ -7,6 +7,7 @@ import {
     Button,
     Chip,
     CssBaseline,
+    Dialog,
     Divider,
     IconButton,
     Paper,
@@ -17,7 +18,7 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome} from "@mui/icons-material";
+import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close} from "@mui/icons-material";
 import Markdown from "react-markdown";
 import {setCriticalError} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
@@ -31,6 +32,9 @@ export function App() {
     const [inputValue, setInputValue] = useState('');
     const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [offlineNoticeOpen, setOfflineNoticeOpen] = useState(false);
+    const [offlineNoticeSeconds, setOfflineNoticeSeconds] = useState(10);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -68,6 +72,23 @@ export function App() {
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({behavior: 'smooth'});
     }, [messageHistory]);
+
+    useEffect(() => {
+        if (!loadFinished) return;
+        if (localStorage.getItem('offline_notice_seen')) return;
+        setOfflineNoticeSeconds(10);
+        setOfflineNoticeOpen(true);
+        localStorage.setItem('offline_notice_seen', 'true');
+    }, [loadFinished]);
+
+    useEffect(() => {
+        if (!offlineNoticeOpen) return;
+        if (offlineNoticeSeconds <= 0) return;
+        const timer = window.setTimeout(() => {
+            setOfflineNoticeSeconds(seconds => seconds - 1);
+        }, 1000);
+        return () => window.clearTimeout(timer);
+    }, [offlineNoticeOpen, offlineNoticeSeconds]);
 
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
@@ -132,6 +153,22 @@ export function App() {
                             '& .MuiChip-label': {px: 1, fontSize: 12, fontWeight: 600},
                         }}
                     />
+                    <IconButton
+                        aria-label="Open settings"
+                        onClick={() => setSettingsOpen(true)}
+                        sx={{
+                            ml: 0.75,
+                            width: 36,
+                            height: 36,
+                            borderRadius: '10px',
+                            color: 'text.secondary',
+                            border: '1px solid rgba(255,255,255,0.08)',
+                            bgcolor: 'rgba(255,255,255,0.04)',
+                            '&:hover': {bgcolor: 'rgba(255,255,255,0.08)', color: 'text.primary'},
+                        }}
+                    >
+                        <Settings sx={{fontSize: 19}}/>
+                    </IconButton>
                 </Toolbar>
             </AppBar>
 
@@ -396,6 +433,142 @@ export function App() {
                 )}
             </Box>
             </Box>
+            <Dialog
+                open={settingsOpen}
+                onClose={() => setSettingsOpen(false)}
+                fullWidth
+                maxWidth="xs"
+                PaperProps={{
+                    sx: {
+                        m: 2,
+                        borderRadius: '18px',
+                        bgcolor: '#15181f',
+                        border: '1px solid rgba(255,255,255,0.09)',
+                        backgroundImage: 'none',
+                        boxShadow: '0 24px 80px rgba(0,0,0,0.55)',
+                    },
+                }}
+            >
+                <Box sx={{p: 2.5}}>
+                    <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2}}>
+                        <Typography sx={{fontSize: 17, fontWeight: 750}}>Settings</Typography>
+                        <IconButton
+                            aria-label="Close settings"
+                            onClick={() => setSettingsOpen(false)}
+                            sx={{width: 34, height: 34, color: 'text.secondary'}}
+                        >
+                            <Close sx={{fontSize: 18}}/>
+                        </IconButton>
+                    </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{display: 'flex', alignItems: 'center', gap: 1.5, mb: 2}}>
+                        <Box sx={{
+                            width: 40,
+                            height: 40,
+                            borderRadius: '12px',
+                            display: 'grid',
+                            placeItems: 'center',
+                            bgcolor: 'rgba(124,108,255,0.12)',
+                            color: '#9e96ff',
+                        }}>
+                            <Memory/>
+                        </Box>
+                        <Box>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Llama 3.2 · 1B</Typography>
+                            <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
+                                {loadFinished ? 'Model ready' : 'Model not loaded'}
+                            </Typography>
+                        </Box>
+                        <Chip
+                            size="small"
+                            label={loadFinished ? 'Ready' : 'Waiting'}
+                            sx={{
+                                ml: 'auto',
+                                height: 26,
+                                borderRadius: '8px',
+                                bgcolor: loadFinished ? 'rgba(76,175,80,0.12)' : 'rgba(255,255,255,0.06)',
+                                color: loadFinished ? '#81c995' : 'text.secondary',
+                                '& .MuiChip-label': {fontSize: 11, fontWeight: 700},
+                            }}
+                        />
+                    </Box>
+                    <Box sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        p: 1.5,
+                        borderRadius: '12px',
+                        bgcolor: 'rgba(255,255,255,0.035)',
+                        border: '1px solid rgba(255,255,255,0.06)',
+                    }}>
+                        <Lock sx={{fontSize: 17, color: '#9e96ff'}}/>
+                        <Typography sx={{fontSize: 12, color: 'text.secondary'}}>
+                            Conversations stay in this browser and do not use a cloud AI API.
+                        </Typography>
+                    </Box>
+                </Box>
+            </Dialog>
+
+            <Dialog
+                open={offlineNoticeOpen}
+                onClose={offlineNoticeSeconds <= 0 ? () => setOfflineNoticeOpen(false) : undefined}
+                fullWidth
+                maxWidth="xs"
+                disableEscapeKeyDown
+                PaperProps={{
+                    sx: {
+                        m: 2,
+                        borderRadius: '18px',
+                        bgcolor: '#15181f',
+                        border: '1px solid rgba(255,255,255,0.09)',
+                        backgroundImage: 'none',
+                        boxShadow: '0 24px 80px rgba(0,0,0,0.55)',
+                    },
+                }}
+            >
+                <Box sx={{p: 3, textAlign: 'center'}}>
+                    <Box sx={{
+                        width: 52,
+                        height: 52,
+                        mx: 'auto',
+                        mb: 1.75,
+                        borderRadius: '16px',
+                        display: 'grid',
+                        placeItems: 'center',
+                        bgcolor: 'rgba(76,175,80,0.12)',
+                        color: '#81c995',
+                        border: '1px solid rgba(129,201,149,0.12)',
+                    }}>
+                        <WifiOff sx={{fontSize: 24}}/>
+                    </Box>
+                    <Typography sx={{fontSize: 18, fontWeight: 760, mb: 0.75}}>
+                        AI works without internet
+                    </Typography>
+                    <Typography sx={{fontSize: 13, lineHeight: 1.6, color: 'text.secondary', mb: 2.5}}>
+                        Once the model is downloaded, conversations run locally on this device.
+                    </Typography>
+                    <Button
+                        fullWidth
+                        disabled={offlineNoticeSeconds > 0}
+                        onClick={() => setOfflineNoticeOpen(false)}
+                        sx={{
+                            height: 44,
+                            borderRadius: '11px',
+                            bgcolor: '#7668ff',
+                            color: '#fff',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            '&:hover': {bgcolor: '#867aff'},
+                            '&.Mui-disabled': {
+                                bgcolor: 'rgba(255,255,255,0.07)',
+                                color: 'rgba(255,255,255,0.35)',
+                            },
+                        }}
+                    >
+                        {offlineNoticeSeconds > 0 ? `Close in ${offlineNoticeSeconds}s` : 'Close'}
+                    </Button>
+                </Box>
+            </Dialog>
         </ThemeProvider>
     )
 }
