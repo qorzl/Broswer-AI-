@@ -6,6 +6,6 @@ export default defineConfig({
     build: {
         outDir: 'docs'
     },
-    base: 'browser-llm',
+    base: './',
     plugins: [react()],
 })

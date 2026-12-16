@@ -1,21 +1,23 @@
 import {downloadModel, sendPrompt} from "./LLM.ts";
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
 import {
     AppBar,
     Box,
     Button,
-    Container,
+    Chip,
     CssBaseline,
+    Divider,
     IconButton,
     Paper,
     TextField,
     ThemeProvider,
     Toolbar,
     Typography,
-    createTheme
+    createTheme,
+    LinearProgress
 } from "@mui/material";
-import {Send} from "@mui/icons-material";
+import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome} from "@mui/icons-material";
 import Markdown from "react-markdown";
 import {setCriticalError} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
@@ -29,6 +31,7 @@ export function App() {
     const [inputValue, setInputValue] = useState('');
     const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
+    const messagesEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         isWebGPUok().then(trueOrError => {
@@ -43,7 +46,9 @@ export function App() {
         if (navigator.storage && navigator.storage.estimate) {
             navigator.storage.estimate().then(estimate => {
                 if (estimate) {
-                    const remainingMb = (estimate.quota - estimate.usage) / 1024 / 1024;
+                    const quota = estimate.quota ?? 0;
+                    const usage = estimate.usage ?? 0;
+                    const remainingMb = (quota - usage) / 1024 / 1024;
                     if (!alreadyFromCache && remainingMb > 10 && remainingMb < MODEL_SIZE_MB) {
                         dispatch(setCriticalError('Remaining cache storage, that browser allowed is too low'));
                     }
@@ -60,103 +65,337 @@ export function App() {
 
     }, []);
 
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({behavior: 'smooth'});
+    }, [messageHistory]);
+
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
-        sendPrompt(inputValue);
+        if (!inputValue.trim() || !loadFinished) return;
+        sendPrompt(inputValue.trim());
         setInputValue('');
     }
 
     return (
         <ThemeProvider theme={darkTheme}>
             <CssBaseline/>
-            <AppBar position="static">
+            <Box sx={{height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden'}}>
+            <AppBar
+                position="static"
+                elevation={0}
+                sx={{
+                    height: 64,
+                    bgcolor: 'rgba(10, 12, 16, 0.82)',
+                    borderBottom: '1px solid',
+                    borderColor: 'rgba(255,255,255,0.07)',
+                    backdropFilter: 'blur(16px)',
+                }}
+            >
                 <Toolbar sx={{
-                    maxWidth: '1200px !important',
+                    width: '100%',
+                    maxWidth: '960px',
                     margin: '0 auto',
+                    minHeight: '64px !important',
+                    px: {xs: 2, sm: 3},
                 }}>
-                    <Typography variant="h6" component="div" sx={{flexGrow: 1}}>
-                        BrowserLLM
-                    </Typography>
+                    <Box sx={{display: 'flex', alignItems: 'center', gap: 1.25, flexGrow: 1}}>
+                        <Box sx={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: '10px',
+                            display: 'grid',
+                            placeItems: 'center',
+                            background: 'linear-gradient(135deg, #7c6cff 0%, #4d7cff 55%, #57c7ff 100%)',
+                            boxShadow: '0 8px 24px rgba(96, 111, 255, 0.25)',
+                        }}>
+                            <AutoAwesome sx={{fontSize: 19, color: '#fff'}}/>
+                        </Box>
+                        <Box>
+                            <Typography sx={{fontSize: 14, fontWeight: 750, lineHeight: 1.1, letterSpacing: '-0.01em'}}>
+                                BrowserLLM
+                            </Typography>
+                            <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 0.35}}>
+                                Llama 3.2 · 1B
+                            </Typography>
+                        </Box>
+                    </Box>
+                    <Chip
+                        size="small"
+                        icon={<Lock sx={{'&.MuiChip-icon': {fontSize: '14px !important'}}}/>}
+                        label={loadFinished ? 'Local' : 'Private'}
+                        sx={{
+                            height: 28,
+                            borderRadius: '8px',
+                            bgcolor: 'rgba(255,255,255,0.06)',
+                            border: '1px solid rgba(255,255,255,0.08)',
+                            color: 'text.secondary',
+                            '& .MuiChip-label': {px: 1, fontSize: 12, fontWeight: 600},
+                        }}
+                    />
                 </Toolbar>
             </AppBar>
-            <Container sx={{
+
+            <Box component="main" sx={{
                 display: 'flex',
                 flexDirection: 'column',
                 flexGrow: 1,
-                justifyContent: 'center',
-                paddingBottom: '100px',
-                maxWidth: '1200px !important'
+                minHeight: 0,
+                width: '100%',
             }}>
-                <h1>Browser LLM demo working on JavaScript and WebGPU</h1>
-                <Box sx={{flexGrow: 1, overflowY: 'auto', py: 2}}>
-                    {!alreadyFromCache && !loadFinished  && !criticalError && (
-                        <Box sx={{textAlign: 'center', mb: 2}}>
-                            <Button variant="contained" color="primary"
-                                    onClick={() => downloadModel(MODEL).then(() => setLoadFinished(true))}>Download
-                                Model ({MODEL_SIZE_MB}MB)</Button>
+                <Box sx={{
+                    flexGrow: 1,
+                    minHeight: 0,
+                    overflowY: 'auto',
+                    width: '100%',
+                }}>
+                    <Box sx={{
+                        maxWidth: '760px',
+                        mx: 'auto',
+                        px: {xs: 2, sm: 3},
+                        py: messageHistory.length ? {xs: 2.5, sm: 4} : 0,
+                        minHeight: messageHistory.length ? '100%' : 'auto',
+                    }}>
+                    {criticalError && (
+                        <Paper sx={{
+                            mt: 3,
+                            p: 2,
+                            borderRadius: '14px',
+                            border: '1px solid',
+                            borderColor: 'error.dark',
+                            bgcolor: 'rgba(244,67,54,0.08)',
+                        }}>
+                            <Typography color="error" sx={{fontSize: 13, lineHeight: 1.6}}>{criticalError}</Typography>
+                        </Paper>
+                    )}
+
+                    {!loadFinished && !criticalError && (
+                        <Paper className="setup-card" sx={{
+                            maxWidth: 520,
+                            mx: 'auto',
+                            mt: {xs: 3, sm: 7},
+                            p: {xs: 2.5, sm: 3},
+                            borderRadius: '18px',
+                            bgcolor: 'rgba(255,255,255,0.045)',
+                            border: '1px solid rgba(255,255,255,0.08)',
+                            boxShadow: '0 24px 70px rgba(0,0,0,0.24)',
+                        }}>
+                            <Box sx={{display: 'flex', alignItems: 'center', gap: 1.5, mb: 2}}>
+                                <Box sx={{
+                                    width: 42,
+                                    height: 42,
+                                    borderRadius: '12px',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    bgcolor: 'rgba(124,108,255,0.12)',
+                                    color: '#9e96ff',
+                                }}>
+                                    {downloadStatus === 'waiting' ? <Download/> : <Memory/>}
+                                </Box>
+                                <Box sx={{flexGrow: 1}}>
+                                    <Typography sx={{fontSize: 15, fontWeight: 700}}>Set up local AI</Typography>
+                                    <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
+                                        {downloadStatus === 'waiting'
+                                            ? `One-time download · ${MODEL_SIZE_MB} MB`
+                                            : downloadStatus}
+                                    </Typography>
+                                </Box>
+                            </Box>
+                            {downloadStatus !== 'waiting' && (
+                                <LinearProgress
+                                    sx={{
+                                        mb: 2,
+                                        height: 5,
+                                        borderRadius: 99,
+                                        bgcolor: 'rgba(255,255,255,0.07)',
+                                        '& .MuiLinearProgress-bar': {
+                                            borderRadius: 99,
+                                            background: 'linear-gradient(90deg, #7c6cff, #57c7ff)',
+                                        },
+                                    }}
+                                />
+                            )}
+                            {!alreadyFromCache && downloadStatus === 'waiting' && (
+                                <Button
+                                    fullWidth
+                                    variant="contained"
+                                    startIcon={<Download sx={{fontSize: '18px !important'}}/>}
+                                    onClick={() => downloadModel(MODEL).then(() => setLoadFinished(true))}
+                                    sx={{
+                                        height: 44,
+                                        borderRadius: '11px',
+                                        bgcolor: '#7668ff',
+                                        boxShadow: '0 10px 30px rgba(118,104,255,0.22)',
+                                        textTransform: 'none',
+                                        fontWeight: 700,
+                                        '&:hover': {bgcolor: '#867aff'},
+                                    }}
+                                >
+                                    Download model
+                                </Button>
+                            )}
+                            <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mt: 1.5}}>
+                                <Bolt sx={{fontSize: 14, color: 'text.secondary'}}/>
+                                <Typography sx={{fontSize: 11, color: 'text.secondary'}}>
+                                    Runs privately in your browser
+                                </Typography>
+                            </Box>
+                        </Paper>
+                    )}
+
+                    {loadFinished && messageHistory.length === 0 && (
+                        <Box sx={{
+                            minHeight: 'calc(100dvh - 150px)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            textAlign: 'center',
+                        }}>
+                            <Box sx={{
+                                width: 52,
+                                height: 52,
+                                borderRadius: '16px',
+                                display: 'grid',
+                                placeItems: 'center',
+                                background: 'linear-gradient(135deg, #7c6cff 0%, #4d7cff 55%, #57c7ff 100%)',
+                                boxShadow: '0 16px 44px rgba(96,111,255,0.24)',
+                                mb: 2,
+                            }}>
+                                <AutoAwesome sx={{color: '#fff', fontSize: 24}}/>
+                            </Box>
+                            <Typography sx={{fontSize: {xs: 24, sm: 30}, fontWeight: 730, letterSpacing: '-0.035em', mb: 0.75}}>
+                                What can I help with?
+                            </Typography>
+                            <Typography sx={{fontSize: 14, color: 'text.secondary', mb: 3}}>
+                                Ask a question or get help with a project.
+                            </Typography>
+                            <Box sx={{
+                                display: 'grid',
+                                gridTemplateColumns: {xs: '1fr', sm: 'repeat(3, 1fr)'},
+                                gap: 1,
+                                width: '100%',
+                            }}>
+                                {['Explain a concept', 'Write an outline', 'Brainstorm ideas'].map((suggestion) => (
+                                    <Button
+                                        key={suggestion}
+                                        onClick={() => setInputValue(suggestion)}
+                                        sx={{
+                                            height: 54,
+                                            borderRadius: '12px',
+                                            px: 2,
+                                            color: 'text.primary',
+                                            bgcolor: 'rgba(255,255,255,0.035)',
+                                            border: '1px solid rgba(255,255,255,0.08)',
+                                            textTransform: 'none',
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            '&:hover': {bgcolor: 'rgba(255,255,255,0.065)', borderColor: 'rgba(255,255,255,0.13)'},
+                                        }}
+                                    >
+                                        {suggestion}
+                                    </Button>
+                                ))}
+                            </Box>
                         </Box>
                     )}
-                    <Typography>Loading model: {downloadStatus}</Typography>
-                    {criticalError && (
-                        <Typography color="error" sx={{mb: 2}}>{criticalError}</Typography>
-                    )}
-                    <Box sx={{display: 'flex', flexDirection: 'column', gap: 2}}>
+
+                    {messageHistory.length > 0 && <Box sx={{display: 'flex', flexDirection: 'column', gap: 2.5}}>
                         {messageHistory.map((message, i) => (
                             <Paper
                                 key={i}
+                                elevation={0}
                                 sx={{
-                                    p: 1.5,
-                                    maxWidth: '80%',
-                                    alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start',
-                                    bgcolor: message.role === 'user' ? 'primary.main' : 'background.paper',
+                                    px: {xs: 2, sm: 2.5},
+                                    py: 1.75,
+                                    maxWidth: message.role === 'user' ? '82%' : '100%',
+                                    alignSelf: message.role === 'user' ? 'flex-end' : 'stretch',
+                                    borderRadius: message.role === 'user' ? '16px 16px 4px 16px' : '14px',
+                                    bgcolor: message.role === 'user' ? '#7668ff' : 'rgba(255,255,255,0.035)',
+                                    border: message.role === 'assistant' ? '1px solid rgba(255,255,255,0.07)' : 'none',
+                                    color: message.role === 'user' ? '#fff' : 'text.primary',
+                                    '& p': {m: 0, lineHeight: 1.7},
+                                    '& p + p': {mt: 1.25},
+                                    '& li': {lineHeight: 1.7},
+                                    '& pre': {
+                                        overflowX: 'auto',
+                                        p: 2,
+                                        borderRadius: '10px',
+                                        bgcolor: '#090b10',
+                                        border: '1px solid rgba(255,255,255,0.07)',
+                                    },
                                 }}
                             >
-                                <Typography
-                                    variant="body2" sx={{color: 'text.secondary', mb: 0.5}}>{message.role}:</Typography>
                                 {/* @ts-ignore */}
                                 <Markdown>{message.content}</Markdown>
                             </Paper>
                         ))}
+                        <div ref={messagesEndRef}/>
+                    </Box>}
                     </Box>
                 </Box>
 
                 {!criticalError && (
                     <Box sx={{
-                        position: messageHistory.length > 0 ? 'fixed' : 'static',
-                        bottom: messageHistory.length > 0 ? 0 : 'auto',
-                        left: 0,
-                        right: 0,
-                        bgcolor: 'background.default',
-                        p: 2,
+                        flexShrink: 0,
+                        px: {xs: 2, sm: 3},
+                        pt: 1.25,
+                        pb: 'max(12px, env(safe-area-inset-bottom))',
+                        bgcolor: 'linear-gradient(180deg, rgba(10,12,16,0) 0%, #0a0c10 28%)',
+                        transition: 'opacity 160ms ease',
+                        opacity: loadFinished ? 1 : 0,
+                        pointerEvents: loadFinished ? 'auto' : 'none',
                     }}>
                         <Paper component="form" onSubmit={submitPrompt}
+                               elevation={0}
                                sx={{
-                                   p: '2px 4px',
-                                   display: loadFinished ? 'flex' : 'none',
+                                   p: '7px 7px 7px 16px',
+                                   display: 'flex',
                                    alignItems: 'center',
                                    mx: 'auto',
                                    width: '100%',
-                                   maxWidth: '1200px'
+                                   maxWidth: '760px',
+                                   minHeight: 58,
+                                   borderRadius: '16px',
+                                   bgcolor: 'rgba(255,255,255,0.055)',
+                                   border: '1px solid rgba(255,255,255,0.09)',
+                                   boxShadow: '0 12px 40px rgba(0,0,0,0.22)',
+                                   '&:focus-within': {
+                                       borderColor: 'rgba(124,108,255,0.55)',
+                                       boxShadow: '0 12px 40px rgba(0,0,0,0.22), 0 0 0 3px rgba(124,108,255,0.08)',
+                                   },
                                }}>
                             <TextField
                                 fullWidth
                                 variant="standard"
                                 value={inputValue}
                                 onChange={(e) => setInputValue(e.target.value)}
-                                placeholder="Type your message..."
-                                sx={{ml: 1, flex: 1}}
+                                placeholder="Message BrowserLLM"
+                                disabled={!loadFinished}
+                                sx={{flex: 1}}
                                 InputProps={{disableUnderline: true}}
                             />
-                            <IconButton type="submit" sx={{p: '10px'}} aria-label="send">
-                                <Send/>
+                            <Divider orientation="vertical" flexItem sx={{mx: 1, display: {xs: 'none', sm: 'block'}}}/>
+                            <IconButton
+                                type="submit"
+                                aria-label="send"
+                                disabled={!inputValue.trim()}
+                                sx={{
+                                    width: 42,
+                                    height: 42,
+                                    borderRadius: '11px',
+                                    bgcolor: '#7668ff',
+                                    color: '#fff',
+                                    '&:hover': {bgcolor: '#867aff'},
+                                    '&.Mui-disabled': {bgcolor: 'rgba(255,255,255,0.07)', color: 'rgba(255,255,255,0.22)'},
+                                }}
+                            >
+                                <ArrowUpward sx={{fontSize: 20}}/>
                             </IconButton>
                         </Paper>
                     </Box>
                 )}
-            </Container>
-            <a className="github-fork-ribbon" target='_blank' href="https://github.com/andreinwald/browser-llm"
-               data-ribbon="Fork me on GitHub"
-               title="Fork me on GitHub">Fork me on GitHub</a>
+            </Box>
+            </Box>
         </ThemeProvider>
     )
 }
@@ -165,11 +404,11 @@ const darkTheme = createTheme({
     palette: {
         mode: 'dark',
         background: {
-            default: '#333',
-            paper: '#444',
+            default: '#0a0c10',
+            paper: '#15181f',
         },
         primary: {
-            main: '#90caf9',
+            main: '#7668ff',
         },
         secondary: {
             main: '#f48fb1',
