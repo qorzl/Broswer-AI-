@@ -401,9 +401,9 @@ export function App() {
                                 px: 2,
                                 fontSize: 12,
                                 lineHeight: 1.65,
-                                color: 'rgba(255,255,255,0.42)',
+                                color: 'rgba(255,255,255,0.38)',
                             }}>
-                                This AI is not top of the line and may make mistakes. I am not responsible for anything you decide to do based on its responses.
+                                This experimental AI can make mistakes. Verify important information and use your own judgment.
                             </Typography>
                         </Box>
                     )}
@@ -749,8 +749,10 @@ export function App() {
                     <Typography sx={{fontSize: 18, fontWeight: 760, mb: 1}}>
                         A quick note about this AI
                     </Typography>
-                    <Typography sx={{fontSize: 13, lineHeight: 1.65, color: 'text.secondary', mb: 1.5}}>
-                        This AI is not top of the line and may make mistakes. I am not responsible for anything you decide to do based on its responses.
+                    <Typography sx={{fontSize: 13, lineHeight: 1.7, color: 'rgba(255,255,255,0.5)', mb: 1.5}}>
+                        BrowserLLM is an experimental, small AI model and may give incorrect, incomplete, or misleading answers. It is not a substitute for professional medical, legal, or financial advice. Verify important information with reliable sources before acting on it.
+                        <br/><br/>
+                        Use your own judgment; you are responsible for decisions and actions based on its responses. Avoid entering sensitive personal information.
                     </Typography>
                     <FormControlLabel
                         control={
