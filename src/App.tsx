@@ -14,6 +14,7 @@ import {
     FormControlLabel,
     IconButton,
     Paper,
+    Slider,
     TextField,
     ThemeProvider,
     Toolbar,
@@ -21,9 +22,9 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close} from "@mui/icons-material";
+import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline} from "@mui/icons-material";
 import Markdown from "react-markdown";
-import {setCriticalError} from "./redux/llmSlice.ts";
+import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
 
 const MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
@@ -95,6 +96,9 @@ export function App() {
     const [dontShowOfflineNotice, setDontShowOfflineNotice] = useState(
         () => localStorage.getItem('offline_notice_disabled') === 'true',
     );
+    const [responseLength, setResponseLength] = useState(
+        () => Number(localStorage.getItem('response_length')) || 1000,
+    );
     const [appearance, setAppearance] = useState<Appearance>(readAppearance);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -102,6 +106,10 @@ export function App() {
         localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
         document.documentElement.style.setProperty('--app-background-color', appearance.background);
     }, [appearance]);
+
+    useEffect(() => {
+        localStorage.setItem('response_length', String(responseLength));
+    }, [responseLength]);
 
     useEffect(() => {
         isWebGPUok().then(trueOrError => {
@@ -158,7 +166,7 @@ export function App() {
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
         if (!inputValue.trim() || !loadFinished) return;
-        sendPrompt(inputValue.trim());
+        sendPrompt(inputValue.trim(), responseLength);
         setInputValue('');
     }
 
@@ -257,6 +265,8 @@ export function App() {
                 }}>
                     <Box sx={{
                         width: '100%',
+                        maxWidth: '760px',
+                        mx: 'auto',
                         px: {xs: 2, sm: 3, lg: 4},
                         py: messageHistory.length ? {xs: 2.5, sm: 4} : 0,
                         minHeight: messageHistory.length ? '100%' : 'auto',
@@ -277,6 +287,7 @@ export function App() {
                     {!loadFinished && !criticalError && (
                         <Paper className="setup-card" sx={{
                             width: '100%',
+                            maxWidth: '520px',
                             mx: 'auto',
                             mt: {xs: 3, sm: 7},
                             p: {xs: 2.5, sm: 3},
@@ -459,7 +470,7 @@ export function App() {
                                    alignItems: 'center',
                                    mx: 'auto',
                                    width: '100%',
-                                   maxWidth: 'none',
+                                   maxWidth: '760px',
                                    minHeight: 58,
                                    borderRadius: '16px',
                                    bgcolor: 'rgba(255,255,255,0.055)',
@@ -503,14 +514,14 @@ export function App() {
             </Box>
             </Box>
             <Drawer
-                anchor="left"
+                anchor="right"
                 open={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
                 PaperProps={{
                     sx: {
                         width: 'min(400px, 92vw)',
                         height: '100dvh',
-                        borderRadius: '0 18px 18px 0',
+                        borderRadius: '18px 0 0 18px',
                         bgcolor: '#15181f',
                         border: '1px solid rgba(255,255,255,0.09)',
                         backgroundImage: 'none',
@@ -629,6 +640,80 @@ export function App() {
                             ))}
                         </Box>
                     </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{mb: 2.5}}>
+                        <Box sx={{display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 1}}>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Response length</Typography>
+                            <Typography sx={{fontSize: 11, color: 'text.secondary'}}>
+                                {responseLength.toLocaleString()} tokens
+                            </Typography>
+                        </Box>
+                        <Slider
+                            aria-label="Response length"
+                            value={responseLength}
+                            min={256}
+                            max={2048}
+                            step={256}
+                            onChange={(_, value) => {
+                                if (typeof value === 'number') setResponseLength(value);
+                            }}
+                            valueLabelDisplay="auto"
+                            valueLabelFormat={(value) => `${value} tokens`}
+                            sx={{
+                                color: '#8f83ff',
+                                px: 0.5,
+                                '& .MuiSlider-thumb': {width: 14, height: 14},
+                            }}
+                        />
+                        <Box sx={{display: 'flex', justifyContent: 'space-between', mt: -0.75}}>
+                            <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Short</Typography>
+                            <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Long</Typography>
+                        </Box>
+                    </Box>
+                    <FormControlLabel
+                        control={
+                            <Checkbox
+                                checked={!dontShowOfflineNotice}
+                                onChange={(event) => {
+                                    const showNotice = event.target.checked;
+                                    setDontShowOfflineNotice(!showNotice);
+                                    if (showNotice) {
+                                        localStorage.removeItem('offline_notice_disabled');
+                                    } else {
+                                        localStorage.setItem('offline_notice_disabled', 'true');
+                                    }
+                                }}
+                                size="small"
+                                sx={{color: 'text.secondary', '&.Mui-checked': {color: '#9e96ff'}}}
+                            />
+                        }
+                        label="Show offline notice each time the model loads"
+                        sx={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            mb: 1.5,
+                            color: 'text.secondary',
+                            '& .MuiFormControlLabel-label': {fontSize: 12, pt: 0.75},
+                        }}
+                    />
+                    <Button
+                        fullWidth
+                        variant="outlined"
+                        startIcon={<DeleteOutline/>}
+                        disabled={messageHistory.length === 0}
+                        onClick={() => dispatch(setMessageHistory([]))}
+                        sx={{
+                            mb: 2.5,
+                            borderRadius: '10px',
+                            justifyContent: 'flex-start',
+                            textTransform: 'none',
+                            color: '#f19999',
+                            borderColor: 'rgba(241,153,153,0.25)',
+                            '&:hover': {borderColor: '#f19999', bgcolor: 'rgba(241,153,153,0.06)'},
+                        }}
+                    >
+                        Clear conversation
+                    </Button>
                     <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
                     <Box sx={{display: 'flex', alignItems: 'center', gap: 1.5, mb: 2}}>
                         <Box sx={{
