@@ -6,12 +6,10 @@ import {
     Box,
     Button,
     Chip,
-    Checkbox,
     CssBaseline,
     Dialog,
     Divider,
     Drawer,
-    FormControlLabel,
     IconButton,
     Paper,
     Slider,
@@ -91,11 +89,7 @@ export function App() {
     const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [offlineNoticeOpen, setOfflineNoticeOpen] = useState(false);
-    const [offlineNoticeSeconds, setOfflineNoticeSeconds] = useState(10);
-    const [dontShowOfflineNotice, setDontShowOfflineNotice] = useState(
-        () => localStorage.getItem('offline_notice_disabled') === 'true',
-    );
+    const [offlineInfoOpen, setOfflineInfoOpen] = useState(false);
     const [responseLength, setResponseLength] = useState(
         () => Number(localStorage.getItem('response_length')) || 1000,
     );
@@ -146,22 +140,6 @@ export function App() {
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({behavior: 'smooth'});
     }, [messageHistory]);
-
-    useEffect(() => {
-        if (!loadFinished) return;
-        if (localStorage.getItem('offline_notice_disabled') === 'true') return;
-        setOfflineNoticeSeconds(10);
-        setOfflineNoticeOpen(true);
-    }, [loadFinished]);
-
-    useEffect(() => {
-        if (!offlineNoticeOpen) return;
-        if (offlineNoticeSeconds <= 0) return;
-        const timer = window.setTimeout(() => {
-            setOfflineNoticeSeconds(seconds => seconds - 1);
-        }, 1000);
-        return () => window.clearTimeout(timer);
-    }, [offlineNoticeOpen, offlineNoticeSeconds]);
 
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
@@ -231,6 +209,29 @@ export function App() {
                             '& .MuiChip-label': {px: 1, fontSize: 12, fontWeight: 600},
                         }}
                     />
+                    <Button
+                        aria-label="Learn how offline AI works"
+                        onClick={() => setOfflineInfoOpen(true)}
+                        startIcon={<WifiOff sx={{fontSize: '16px !important'}}/>}
+                        sx={{
+                            ml: 1,
+                            minWidth: {xs: 36, sm: 'auto'},
+                            height: 36,
+                            px: {xs: 1, sm: 1.5},
+                            borderRadius: '10px',
+                            color: '#b7b2ff',
+                            border: '1px solid rgba(158,150,255,0.2)',
+                            bgcolor: 'rgba(124,108,255,0.07)',
+                            textTransform: 'none',
+                            fontSize: 12,
+                            fontWeight: 650,
+                            '&:hover': {bgcolor: 'rgba(124,108,255,0.13)'},
+                            '& .MuiButton-startIcon': {mr: {xs: 0, sm: 0.75}, ml: 0},
+                        }}
+                    >
+                        <Box component="span" sx={{display: {xs: 'none', sm: 'inline'}}}>Works offline</Box>
+                        <Box component="span" sx={{display: {xs: 'inline', sm: 'none'}}}>Offline</Box>
+                    </Button>
                     <IconButton
                         aria-label="Open settings"
                         onClick={() => setSettingsOpen(true)}
@@ -386,33 +387,15 @@ export function App() {
                             <Typography sx={{fontSize: 14, color: 'text.secondary', mb: 3}}>
                                 Ask a question or get help with a project.
                             </Typography>
-                            <Box sx={{
-                                display: 'grid',
-                                gridTemplateColumns: {xs: '1fr', sm: 'repeat(3, 1fr)'},
-                                gap: 1,
-                                width: '100%',
+                            <Typography sx={{
+                                maxWidth: 560,
+                                px: 2,
+                                fontSize: 12,
+                                lineHeight: 1.65,
+                                color: 'rgba(255,255,255,0.42)',
                             }}>
-                                {['Explain a concept', 'Write an outline', 'Brainstorm ideas'].map((suggestion) => (
-                                    <Button
-                                        key={suggestion}
-                                        onClick={() => setInputValue(suggestion)}
-                                        sx={{
-                                            height: 54,
-                                            borderRadius: '12px',
-                                            px: 2,
-                                            color: 'text.primary',
-                                            bgcolor: 'rgba(255,255,255,0.035)',
-                                            border: '1px solid rgba(255,255,255,0.08)',
-                                            textTransform: 'none',
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            '&:hover': {bgcolor: 'rgba(255,255,255,0.065)', borderColor: 'rgba(255,255,255,0.13)'},
-                                        }}
-                                    >
-                                        {suggestion}
-                                    </Button>
-                                ))}
-                            </Box>
+                                This AI is not top of the line and may make mistakes. I am not responsible for anything you decide to do based on its responses.
+                            </Typography>
                         </Box>
                     )}
 
@@ -670,32 +653,6 @@ export function App() {
                             <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Long</Typography>
                         </Box>
                     </Box>
-                    <FormControlLabel
-                        control={
-                            <Checkbox
-                                checked={!dontShowOfflineNotice}
-                                onChange={(event) => {
-                                    const showNotice = event.target.checked;
-                                    setDontShowOfflineNotice(!showNotice);
-                                    if (showNotice) {
-                                        localStorage.removeItem('offline_notice_disabled');
-                                    } else {
-                                        localStorage.setItem('offline_notice_disabled', 'true');
-                                    }
-                                }}
-                                size="small"
-                                sx={{color: 'text.secondary', '&.Mui-checked': {color: '#9e96ff'}}}
-                            />
-                        }
-                        label="Show offline notice each time the model loads"
-                        sx={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            mb: 1.5,
-                            color: 'text.secondary',
-                            '& .MuiFormControlLabel-label': {fontSize: 12, pt: 0.75},
-                        }}
-                    />
                     <Button
                         fullWidth
                         variant="outlined"
@@ -764,11 +721,10 @@ export function App() {
             </Drawer>
 
             <Dialog
-                open={offlineNoticeOpen}
-                onClose={offlineNoticeSeconds <= 0 ? () => setOfflineNoticeOpen(false) : undefined}
+                open={offlineInfoOpen}
+                onClose={() => setOfflineInfoOpen(false)}
                 fullWidth
                 maxWidth="xs"
-                disableEscapeKeyDown
                 PaperProps={{
                     sx: {
                         m: 2,
@@ -796,41 +752,14 @@ export function App() {
                         <WifiOff sx={{fontSize: 24}}/>
                     </Box>
                     <Typography sx={{fontSize: 18, fontWeight: 760, mb: 0.75}}>
-                        AI works without internet
+                        AI without Wi-Fi
                     </Typography>
                     <Typography sx={{fontSize: 13, lineHeight: 1.6, color: 'text.secondary', mb: 2.5}}>
-                        Once the model is downloaded, conversations run locally on this device.
+                        An internet connection is needed to download the model the first time. After it is saved in this browser, the AI runs on your device and can chat without Wi-Fi.
                     </Typography>
-                    <FormControlLabel
-                        control={
-                            <Checkbox
-                                checked={dontShowOfflineNotice}
-                                onChange={(event) => {
-                                    const checked = event.target.checked;
-                                    setDontShowOfflineNotice(checked);
-                                    if (checked) {
-                                        localStorage.setItem('offline_notice_disabled', 'true');
-                                    } else {
-                                        localStorage.removeItem('offline_notice_disabled');
-                                    }
-                                }}
-                                size="small"
-                                sx={{color: 'text.secondary', '&.Mui-checked': {color: '#9e96ff'}}}
-                            />
-                        }
-                        label="Don't show this again"
-                        sx={{
-                            display: 'flex',
-                            justifyContent: 'center',
-                            mb: 1.25,
-                            color: 'text.secondary',
-                            '& .MuiFormControlLabel-label': {fontSize: 12},
-                        }}
-                    />
                     <Button
                         fullWidth
-                        disabled={offlineNoticeSeconds > 0}
-                        onClick={() => setOfflineNoticeOpen(false)}
+                        onClick={() => setOfflineInfoOpen(false)}
                         sx={{
                             height: 44,
                             borderRadius: '11px',
@@ -845,7 +774,7 @@ export function App() {
                             },
                         }}
                     >
-                        {offlineNoticeSeconds > 0 ? `Close in ${offlineNoticeSeconds}s` : 'Close'}
+                        Got it
                     </Button>
                 </Box>
             </Dialog>
