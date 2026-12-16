@@ -6,9 +6,12 @@ import {
     Box,
     Button,
     Chip,
+    Checkbox,
     CssBaseline,
     Dialog,
     Divider,
+    Drawer,
+    FormControlLabel,
     IconButton,
     Paper,
     TextField,
@@ -89,6 +92,9 @@ export function App() {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [offlineNoticeOpen, setOfflineNoticeOpen] = useState(false);
     const [offlineNoticeSeconds, setOfflineNoticeSeconds] = useState(10);
+    const [dontShowOfflineNotice, setDontShowOfflineNotice] = useState(
+        () => localStorage.getItem('offline_notice_disabled') === 'true',
+    );
     const [appearance, setAppearance] = useState<Appearance>(readAppearance);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -135,10 +141,9 @@ export function App() {
 
     useEffect(() => {
         if (!loadFinished) return;
-        if (localStorage.getItem('offline_notice_seen')) return;
+        if (localStorage.getItem('offline_notice_disabled') === 'true') return;
         setOfflineNoticeSeconds(10);
         setOfflineNoticeOpen(true);
-        localStorage.setItem('offline_notice_seen', 'true');
     }, [loadFinished]);
 
     useEffect(() => {
@@ -180,8 +185,7 @@ export function App() {
             >
                 <Toolbar sx={{
                     width: '100%',
-                    maxWidth: '960px',
-                    margin: '0 auto',
+                    maxWidth: 'none',
                     minHeight: '64px !important',
                     px: {xs: 2, sm: 3},
                 }}>
@@ -252,9 +256,8 @@ export function App() {
                     width: '100%',
                 }}>
                     <Box sx={{
-                        maxWidth: '760px',
-                        mx: 'auto',
-                        px: {xs: 2, sm: 3},
+                        width: '100%',
+                        px: {xs: 2, sm: 3, lg: 4},
                         py: messageHistory.length ? {xs: 2.5, sm: 4} : 0,
                         minHeight: messageHistory.length ? '100%' : 'auto',
                     }}>
@@ -273,7 +276,7 @@ export function App() {
 
                     {!loadFinished && !criticalError && (
                         <Paper className="setup-card" sx={{
-                            maxWidth: 520,
+                            width: '100%',
                             mx: 'auto',
                             mt: {xs: 3, sm: 7},
                             p: {xs: 2.5, sm: 3},
@@ -456,7 +459,7 @@ export function App() {
                                    alignItems: 'center',
                                    mx: 'auto',
                                    width: '100%',
-                                   maxWidth: '760px',
+                                   maxWidth: 'none',
                                    minHeight: 58,
                                    borderRadius: '16px',
                                    bgcolor: 'rgba(255,255,255,0.055)',
@@ -499,15 +502,15 @@ export function App() {
                 )}
             </Box>
             </Box>
-            <Dialog
+            <Drawer
+                anchor="left"
                 open={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
-                fullWidth
-                maxWidth="xs"
                 PaperProps={{
                     sx: {
-                        m: 2,
-                        borderRadius: '18px',
+                        width: 'min(400px, 92vw)',
+                        height: '100dvh',
+                        borderRadius: '0 18px 18px 0',
                         bgcolor: '#15181f',
                         border: '1px solid rgba(255,255,255,0.09)',
                         backgroundImage: 'none',
@@ -515,7 +518,7 @@ export function App() {
                     },
                 }}
             >
-                <Box sx={{p: 2.5}}>
+                <Box sx={{p: 2.5, height: '100%', overflowY: 'auto'}}>
                     <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2}}>
                         <Typography sx={{fontSize: 17, fontWeight: 750}}>Settings</Typography>
                         <IconButton
@@ -673,7 +676,7 @@ export function App() {
                         </Typography>
                     </Box>
                 </Box>
-            </Dialog>
+            </Drawer>
 
             <Dialog
                 open={offlineNoticeOpen}
@@ -713,6 +716,32 @@ export function App() {
                     <Typography sx={{fontSize: 13, lineHeight: 1.6, color: 'text.secondary', mb: 2.5}}>
                         Once the model is downloaded, conversations run locally on this device.
                     </Typography>
+                    <FormControlLabel
+                        control={
+                            <Checkbox
+                                checked={dontShowOfflineNotice}
+                                onChange={(event) => {
+                                    const checked = event.target.checked;
+                                    setDontShowOfflineNotice(checked);
+                                    if (checked) {
+                                        localStorage.setItem('offline_notice_disabled', 'true');
+                                    } else {
+                                        localStorage.removeItem('offline_notice_disabled');
+                                    }
+                                }}
+                                size="small"
+                                sx={{color: 'text.secondary', '&.Mui-checked': {color: '#9e96ff'}}}
+                            />
+                        }
+                        label="Don't show this again"
+                        sx={{
+                            display: 'flex',
+                            justifyContent: 'center',
+                            mb: 1.25,
+                            color: 'text.secondary',
+                            '& .MuiFormControlLabel-label': {fontSize: 12},
+                        }}
+                    />
                     <Button
                         fullWidth
                         disabled={offlineNoticeSeconds > 0}
