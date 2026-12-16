@@ -16,6 +16,10 @@ HackerNews discussion: https://news.ycombinator.com/item?id=44767775
 - Hosted on GitHub Pages from this repo - secure, because you can see what you're running
 - Default model: Llama-3.2-1B
 
+## Choosing a Model
+
+Choose a model from Settings or before the first load. The original Llama 3.2 1B remains available; larger options include Llama 3.2 3B and Qwen3 4B. Phi 3.5 Vision can analyze attached images. Each model is downloaded and cached on the device the first time it is loaded. Approximate WebLLM memory requirements are shown in the app; larger models may be slower or unsupported on devices with less available memory. Model quality varies by task, so a larger model is not guaranteed to give better answers.
+
 ## WebGPU Browser and OS Compatibility
 <picture>
   <source type="image/webp" srcset="https://caniuse.bitsofco.de/image/webgpu.webp">
