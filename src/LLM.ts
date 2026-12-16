@@ -15,6 +15,12 @@ async function getLibrary() {
 
 let model: MLCEngine;
 
+export async function interruptPrompt() {
+    if (model) {
+        await model.interruptGenerate();
+    }
+}
+
 export async function downloadModel(name: string) {
 
     try {

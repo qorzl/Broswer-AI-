@@ -1,4 +1,4 @@
-import {downloadModel, sendPrompt} from "./LLM.ts";
+import {downloadModel, interruptPrompt, sendPrompt} from "./LLM.ts";
 import {useEffect, useRef, useState, type ChangeEvent} from "react";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
 import {
@@ -22,7 +22,7 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {ArrowUpward, Bolt, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline} from "@mui/icons-material";
+import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop} from "@mui/icons-material";
 import Markdown from "react-markdown";
 import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
@@ -57,6 +57,11 @@ type Appearance = {
     userBubble: string;
     assistantBubble: string;
     messageText: string;
+};
+type ImagePreview = {
+    id: string;
+    name: string;
+    url: string;
 };
 
 function readAppearance(): Appearance {
@@ -96,6 +101,10 @@ export function App() {
     const {downloadStatus, messageHistory, criticalError} = useTypedSelector(state => state.llm);
     const dispatch = useTypedDispatch();
     const [inputValue, setInputValue] = useState('');
+    const [pendingImages, setPendingImages] = useState<ImagePreview[]>([]);
+    const [imagesByMessage, setImagesByMessage] = useState<Record<number, ImagePreview[]>>({});
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [conversationFeedback, setConversationFeedback] = useState('');
     const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -117,6 +126,8 @@ export function App() {
     );
     const [appearance, setAppearance] = useState<Appearance>(readAppearance);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const imageInputRef = useRef<HTMLInputElement>(null);
+    const imageUrlsRef = useRef(new Set<string>());
 
     useEffect(() => {
         localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
@@ -171,11 +182,97 @@ export function App() {
         messagesEndRef.current?.scrollIntoView({behavior: 'smooth'});
     }, [messageHistory]);
 
+    useEffect(() => () => {
+        imageUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    }, []);
+
+    function reportGenerationError(error: unknown) {
+        console.error(error);
+        dispatch(setCriticalError(error instanceof Error ? error.message : String(error)));
+    }
+
+    function addImages(event: ChangeEvent<HTMLInputElement>) {
+        const files = Array.from(event.currentTarget.files ?? [])
+            .filter(file => file.type.startsWith('image/'));
+        const previews = files.map(file => {
+            const url = URL.createObjectURL(file);
+            imageUrlsRef.current.add(url);
+            return {id: url, name: file.name, url};
+        });
+        setPendingImages(current => [...current, ...previews]);
+        event.currentTarget.value = '';
+    }
+
+    function removePendingImage(image: ImagePreview) {
+        URL.revokeObjectURL(image.url);
+        imageUrlsRef.current.delete(image.url);
+        setPendingImages(current => current.filter(item => item.id !== image.id));
+    }
+
+    function clearConversation() {
+        imageUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+        imageUrlsRef.current.clear();
+        setPendingImages([]);
+        setImagesByMessage({});
+        setConversationFeedback('');
+        dispatch(setMessageHistory([]));
+    }
+
+    function getConversationMarkdown() {
+        return messageHistory
+            .filter(message => message.role === 'user' || message.role === 'assistant')
+            .map(message => {
+                const speaker = message.role === 'assistant' ? 'Assistant' : 'You';
+                const content = typeof message.content === 'string' ? message.content : '';
+                return `## ${speaker}\n\n${content}`;
+            })
+            .join('\n\n');
+    }
+
+    async function copyConversation() {
+        try {
+            await navigator.clipboard.writeText(getConversationMarkdown());
+            setConversationFeedback('Conversation copied to clipboard.');
+        } catch (error) {
+            console.error('Could not copy the conversation:', error);
+            setConversationFeedback('Could not access the clipboard. Check browser permissions.');
+        }
+    }
+
+    function downloadConversation() {
+        const url = URL.createObjectURL(
+            new Blob([getConversationMarkdown()], {type: 'text/markdown;charset=utf-8'}),
+        );
+        try {
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `browserllm-chat-${new Date().toISOString().slice(0, 10)}.md`;
+            link.click();
+            setConversationFeedback('Conversation downloaded as Markdown.');
+        } catch (error) {
+            console.error('Could not download the conversation:', error);
+            setConversationFeedback('Could not download the conversation.');
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
-        if (!inputValue.trim() || !loadFinished) return;
-        sendPrompt(inputValue.trim(), responseLength, responseTemperature);
+        if (!inputValue.trim() || !loadFinished || isGenerating) return;
+        if (pendingImages.length) {
+            setImagesByMessage(current => ({...current, [messageHistory.length]: pendingImages}));
+            setPendingImages([]);
+        }
+        setIsGenerating(true);
+        sendPrompt(inputValue.trim(), responseLength, responseTemperature)
+            .catch(reportGenerationError)
+            .finally(() => setIsGenerating(false));
         setInputValue('');
+    }
+
+    function stopGeneration() {
+        void interruptPrompt().catch(reportGenerationError);
     }
 
     return (
@@ -456,6 +553,19 @@ export function App() {
                                     },
                                 }}
                             >
+                                {imagesByMessage[i]?.length > 0 && (
+                                    <Box sx={{display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1, mb: message.content ? 1.25 : 0}}>
+                                        {imagesByMessage[i].map(image => (
+                                            <Box
+                                                key={image.id}
+                                                component="img"
+                                                src={image.url}
+                                                alt={`${image.name} (preview only; not analyzed by the model)`}
+                                                sx={{display: 'block', maxWidth: '100%', maxHeight: 280, borderRadius: '10px', objectFit: 'cover'}}
+                                            />
+                                        ))}
+                                    </Box>
+                                )}
                                 {/* @ts-ignore */}
                                 <Markdown>{message.content}</Markdown>
                             </Paper>
@@ -476,6 +586,33 @@ export function App() {
                         opacity: loadFinished ? 1 : 0,
                         pointerEvents: loadFinished ? 'auto' : 'none',
                     }}>
+                        {pendingImages.length > 0 && (
+                            <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '760px'}}>
+                                <Typography sx={{mb: 0.75, fontSize: 11, color: 'text.secondary'}}>
+                                    Image previews only — Llama 3.2 will not analyze them.
+                                </Typography>
+                                <Box sx={{display: 'flex', gap: 1, overflowX: 'auto'}}>
+                                    {pendingImages.map(image => (
+                                        <Box key={image.id} sx={{position: 'relative', flex: '0 0 auto'}}>
+                                            <Box
+                                                component="img"
+                                                src={image.url}
+                                                alt={image.name}
+                                                sx={{display: 'block', width: 76, height: 64, borderRadius: '9px', objectFit: 'cover'}}
+                                            />
+                                            <IconButton
+                                                type="button"
+                                                aria-label={`Remove ${image.name}`}
+                                                onClick={() => removePendingImage(image)}
+                                                sx={{position: 'absolute', top: 2, right: 2, width: 22, height: 22, bgcolor: 'rgba(0,0,0,0.7)', color: '#fff', '&:hover': {bgcolor: 'rgba(0,0,0,0.9)'}}}
+                                            >
+                                                <Close sx={{fontSize: 14}}/>
+                                            </IconButton>
+                                        </Box>
+                                    ))}
+                                </Box>
+                            </Box>
+                        )}
                         <Paper component="form" onSubmit={submitPrompt}
                                elevation={0}
                                sx={{
@@ -495,6 +632,22 @@ export function App() {
                                        boxShadow: '0 12px 40px rgba(0,0,0,0.22), 0 0 0 3px rgba(124,108,255,0.08)',
                                    },
                                }}>
+                            <input
+                                ref={imageInputRef}
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                onChange={addImages}
+                                style={{display: 'none'}}
+                            />
+                            <IconButton
+                                type="button"
+                                aria-label="Add images"
+                                onClick={() => imageInputRef.current?.click()}
+                                sx={{width: 38, height: 38, color: 'text.secondary', '&:hover': {color: '#aaa2ff', bgcolor: 'rgba(124,108,255,0.1)'}}}
+                            >
+                                <AddPhotoAlternate sx={{fontSize: 20}}/>
+                            </IconButton>
                             <TextField
                                 fullWidth
                                 variant="standard"
@@ -507,20 +660,21 @@ export function App() {
                             />
                             <Divider orientation="vertical" flexItem sx={{mx: 1, display: {xs: 'none', sm: 'block'}}}/>
                             <IconButton
-                                type="submit"
-                                aria-label="send"
-                                disabled={!inputValue.trim()}
+                                type={isGenerating ? 'button' : 'submit'}
+                                aria-label={isGenerating ? 'Stop generating' : 'Send message'}
+                                onClick={isGenerating ? stopGeneration : undefined}
+                                disabled={!isGenerating && !inputValue.trim()}
                                 sx={{
                                     width: 42,
                                     height: 42,
                                     borderRadius: '11px',
-                                    bgcolor: '#7668ff',
+                                    bgcolor: isGenerating ? '#d25555' : '#7668ff',
                                     color: '#fff',
-                                    '&:hover': {bgcolor: '#867aff'},
+                                    '&:hover': {bgcolor: isGenerating ? '#e26464' : '#867aff'},
                                     '&.Mui-disabled': {bgcolor: 'rgba(255,255,255,0.07)', color: 'rgba(255,255,255,0.22)'},
                                 }}
                             >
-                                <ArrowUpward sx={{fontSize: 20}}/>
+                                {isGenerating ? <Stop sx={{fontSize: 18}}/> : <ArrowUpward sx={{fontSize: 20}}/>}
                             </IconButton>
                         </Paper>
                     </Box>
@@ -739,12 +893,44 @@ export function App() {
                             }}
                         />
                     </Box>
+                    <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
+                    <Box sx={{mb: 2.5}}>
+                        <Typography sx={{fontSize: 13, fontWeight: 700, mb: 0.5}}>Conversation</Typography>
+                        <Typography sx={{fontSize: 11, lineHeight: 1.5, color: 'text.secondary', mb: 1.25}}>
+                            Copy or save your chat as a Markdown file. Image previews are not included.
+                        </Typography>
+                        <Button
+                            fullWidth
+                            variant="outlined"
+                            startIcon={<ContentCopy/>}
+                            disabled={messageHistory.length === 0 || isGenerating}
+                            onClick={copyConversation}
+                            sx={{mb: 1, borderRadius: '10px', justifyContent: 'flex-start', textTransform: 'none', color: 'text.secondary', borderColor: 'rgba(255,255,255,0.12)'}}
+                        >
+                            Copy conversation
+                        </Button>
+                        <Button
+                            fullWidth
+                            variant="outlined"
+                            startIcon={<Download/>}
+                            disabled={messageHistory.length === 0 || isGenerating}
+                            onClick={downloadConversation}
+                            sx={{mb: 1, borderRadius: '10px', justifyContent: 'flex-start', textTransform: 'none', color: 'text.secondary', borderColor: 'rgba(255,255,255,0.12)'}}
+                        >
+                            Download as Markdown
+                        </Button>
+                        {conversationFeedback && (
+                            <Typography role="status" aria-live="polite" sx={{fontSize: 11, color: 'text.secondary', mt: 0.5}}>
+                                {conversationFeedback}
+                            </Typography>
+                        )}
+                    </Box>
                     <Button
                         fullWidth
                         variant="outlined"
                         startIcon={<DeleteOutline/>}
-                        disabled={messageHistory.length === 0}
-                        onClick={() => dispatch(setMessageHistory([]))}
+                        disabled={messageHistory.length === 0 || isGenerating}
+                        onClick={clearConversation}
                         sx={{
                             mb: 2.5,
                             borderRadius: '10px',
