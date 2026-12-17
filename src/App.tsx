@@ -24,7 +24,7 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, History, Add} from "@mui/icons-material";
+import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, Add} from "@mui/icons-material";
 import Markdown from "react-markdown";
 import {setCriticalError, setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
@@ -139,7 +139,6 @@ export function App() {
     const modelInfo = models.find(model => model.model_id === selectedModel);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [historyOpen, setHistoryOpen] = useState(false);
     const [historyState] = useState(() => {
         try {
             return {chats: readChats(localStorage), error: ''};
@@ -313,7 +312,6 @@ export function App() {
         setActiveChatId(null);
         clearPreviews();
         dispatch(setMessageHistory([]));
-        setHistoryOpen(false);
     }
 
     function openChat(chat: SavedChat) {
@@ -322,7 +320,6 @@ export function App() {
         activeChatRef.current = chat.id;
         setActiveChatId(chat.id);
         dispatch(setMessageHistory(chat.messages));
-        setHistoryOpen(false);
     }
 
     function deleteChat(chat: SavedChat) {
@@ -477,13 +474,6 @@ export function App() {
                             </Typography>
                         </Box>
                     </Box>
-                    <IconButton
-                        aria-label="Open chat history"
-                        onClick={() => setHistoryOpen(true)}
-                        sx={{color: 'text.secondary', mr: 0.5}}
-                    >
-                        <History/>
-                    </IconButton>
                     <Chip
                         size="small"
                         icon={<Lock sx={{'&.MuiChip-icon': {fontSize: '14px !important'}}}/>}
@@ -539,12 +529,54 @@ export function App() {
                 </Toolbar>
             </AppBar>
 
+            <Box sx={{display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0}}>
+            <Box
+                component="aside"
+                aria-label="Chat history"
+                sx={{
+                    width: {xs: 120, sm: 220, md: 260},
+                    flexShrink: 0,
+                    minHeight: 0,
+                    overflowY: 'auto',
+                    p: {xs: 1, sm: 2},
+                    bgcolor: '#101219',
+                    borderRight: '1px solid rgba(255,255,255,0.07)',
+                }}
+            >
+                <Typography sx={{fontSize: {xs: 13, sm: 16}, fontWeight: 750, mb: 1.5}}>Chat history</Typography>
+                <Button fullWidth variant="contained" startIcon={<Add/>} disabled={isGenerating}
+                        onClick={newChat} sx={{mb: 2, px: 0.5, textTransform: 'none', fontSize: {xs: 11, sm: 13}}}>
+                    New chat
+                </Button>
+                <Typography sx={{display: {xs: 'none', sm: 'block'}, fontSize: 12, color: 'text.secondary', mb: 2}}>
+                    Text chats are saved in this browser. Images are not saved. Clearing browser data removes history.
+                </Typography>
+                {historyError && <Typography role="alert" sx={{fontSize: 12, color: '#ffb74d', mb: 1}}>{historyError}</Typography>}
+                {!chats.length && <Typography sx={{fontSize: 12, color: 'text.secondary'}}>No saved chats yet.</Typography>}
+                {chats.map(chat => (
+                    <Box key={chat.id} sx={{display: 'flex', alignItems: 'center', mb: 0.5}}>
+                        <Button
+                            disabled={isGenerating}
+                            onClick={() => openChat(chat)}
+                            aria-current={chat.id === activeChatId ? 'page' : undefined}
+                            sx={{flex: 1, minWidth: 0, px: {xs: 0.5, sm: 1}, justifyContent: 'flex-start', textTransform: 'none',
+                                fontSize: {xs: 11, sm: 13}, color: chat.id === activeChatId ? '#b7b2ff' : 'text.primary'}}
+                        >
+                            <Box sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{chat.title}</Box>
+                        </Button>
+                        <IconButton aria-label={`Delete ${chat.title}`} disabled={isGenerating} onClick={() => deleteChat(chat)}
+                                    sx={{p: {xs: 0.5, sm: 1}}}>
+                            <DeleteOutline fontSize="small"/>
+                        </IconButton>
+                    </Box>
+                ))}
+            </Box>
             <Box component="main" sx={{
                 display: 'flex',
                 flexDirection: 'column',
                 flexGrow: 1,
                 minHeight: 0,
-                width: '100%',
+                minWidth: 0,
             }}>
                 <Box sx={{
                     flexGrow: 1,
@@ -635,6 +667,9 @@ export function App() {
                                     />
                                     <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 1}}>
                                         GPU memory is an estimate, not the download size. Smaller models generally run faster; actual requirements vary. The first download may be large.
+                                    </Typography>
+                                    <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 1}}>
+                                        For a low-end Chromebook, try Llama 3.2 1B (about 880 MB with 16-bit, or 1.1 GB with 32-bit). If it is too slow or fails to load, try SmolLM2 360M. Compatibility varies by device.
                                     </Typography>
                                     {supportsF16 === false && (
                                         <Typography sx={{fontSize: 12, color: '#ffb74d', mt: 1}}>
@@ -778,13 +813,13 @@ export function App() {
                         px: {xs: 2, sm: 3},
                         pt: 1.25,
                         pb: 'max(12px, env(safe-area-inset-bottom))',
-                        bgcolor: 'linear-gradient(180deg, rgba(10,12,16,0) 0%, #0a0c10 28%)',
+                        background: 'linear-gradient(180deg, rgba(10,12,16,0) 0%, #0a0c10 28%)',
                         transition: 'opacity 160ms ease',
                         opacity: loadFinished ? 1 : 0,
                         pointerEvents: loadFinished ? 'auto' : 'none',
                     }}>
                         {pendingImages.length > 0 && (
-                            <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '760px'}}>
+                            <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '900px'}}>
                                 <Typography sx={{mb: 0.75, fontSize: 11, color: 'text.secondary'}}>
                                     {selectedModel === VISION_MODEL
                                         ? 'Images will be analyzed locally. Images are not saved in chat history.'
@@ -815,13 +850,15 @@ export function App() {
                         <Paper component="form" onSubmit={submitPrompt}
                                elevation={0}
                                sx={{
-                                   p: '7px 7px 7px 16px',
+                                   p: {xs: '7px', sm: '10px 10px 10px 16px'},
                                    display: 'flex',
                                    alignItems: 'center',
+                                   flexWrap: {xs: 'wrap', sm: 'nowrap'},
+                                   gap: {xs: 0.5, sm: 1},
                                    mx: 'auto',
                                    width: '100%',
-                                   maxWidth: '760px',
-                                   minHeight: 58,
+                                   maxWidth: '900px',
+                                   minHeight: 68,
                                    borderRadius: '16px',
                                    bgcolor: 'rgba(255,255,255,0.055)',
                                    border: '1px solid rgba(255,255,255,0.09)',
@@ -847,6 +884,25 @@ export function App() {
                             >
                                 <AddPhotoAlternate sx={{fontSize: 20}}/>
                             </IconButton>
+                            <Button
+                                type="button"
+                                aria-label="Change model"
+                                disabled={!loadFinished || isGenerating || isLoadingModel}
+                                onClick={() => void changeModel()}
+                                startIcon={<Memory/>}
+                                sx={{
+                                    flexShrink: 0,
+                                    minWidth: {xs: 38, sm: 'auto'},
+                                    px: {xs: 1, sm: 1.5},
+                                    color: '#b7b2ff',
+                                    border: '1px solid rgba(158,150,255,0.2)',
+                                    borderRadius: '10px',
+                                    textTransform: 'none',
+                                    '& .MuiButton-startIcon': {mr: {xs: 0, sm: 0.75}, ml: 0},
+                                }}
+                            >
+                                <Box component="span" sx={{display: {xs: 'none', sm: 'inline'}, whiteSpace: 'nowrap'}}>Change model</Box>
+                            </Button>
                             <TextField
                                 fullWidth
                                 variant="standard"
@@ -854,7 +910,7 @@ export function App() {
                                 onChange={(e) => setInputValue(e.target.value)}
                                 placeholder="Message BrowserLLM"
                                 disabled={!loadFinished}
-                                sx={{flex: 1}}
+                                sx={{flex: '1 1 80px', minWidth: 0}}
                                 InputProps={{disableUnderline: true}}
                             />
                             <Divider orientation="vertical" flexItem sx={{mx: 1, display: {xs: 'none', sm: 'block'}}}/>
@@ -880,43 +936,7 @@ export function App() {
                 )}
             </Box>
             </Box>
-            <Drawer
-                anchor="left"
-                open={historyOpen}
-                onClose={() => setHistoryOpen(false)}
-                PaperProps={{sx: {width: 'min(360px, 92vw)', bgcolor: '#15181f', backgroundImage: 'none'}}}
-            >
-                <Box sx={{p: 2.5}}>
-                    <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2}}>
-                        <Typography sx={{fontSize: 17, fontWeight: 750}}>Chat history</Typography>
-                        <IconButton aria-label="Close chat history" onClick={() => setHistoryOpen(false)}><Close/></IconButton>
-                    </Box>
-                    <Button fullWidth variant="contained" startIcon={<Add/>} disabled={isGenerating}
-                            onClick={newChat} sx={{mb: 2, textTransform: 'none'}}>
-                        New chat
-                    </Button>
-                    <Typography sx={{fontSize: 12, color: 'text.secondary', mb: 2}}>
-                        Text chats are saved on this browser. Image previews are not saved. Clearing browser data removes history.
-                    </Typography>
-                    {historyError && <Typography role="alert" sx={{fontSize: 12, color: '#ffb74d', mb: 1}}>{historyError}</Typography>}
-                    {!chats.length && <Typography sx={{fontSize: 13, color: 'text.secondary'}}>No saved chats yet.</Typography>}
-                    {chats.map(chat => (
-                        <Box key={chat.id} sx={{display: 'flex', alignItems: 'center', mb: 0.5}}>
-                            <Button
-                                disabled={isGenerating}
-                                onClick={() => openChat(chat)}
-                                sx={{flex: 1, minWidth: 0, justifyContent: 'flex-start', textTransform: 'none',
-                                    color: chat.id === activeChatId ? '#b7b2ff' : 'text.primary'}}
-                            >
-                                <Box sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{chat.title}</Box>
-                            </Button>
-                            <IconButton aria-label={`Delete ${chat.title}`} disabled={isGenerating} onClick={() => deleteChat(chat)}>
-                                <DeleteOutline fontSize="small"/>
-                            </IconButton>
-                        </Box>
-                    ))}
-                </Box>
-            </Drawer>
+            </Box>
             <Drawer
                 anchor="right"
                 open={settingsOpen}
@@ -1216,10 +1236,6 @@ export function App() {
                             }}
                         />
                     </Box>
-                    <Button fullWidth variant="outlined" disabled={!loadFinished || isGenerating || isLoadingModel}
-                            onClick={() => void changeModel()} sx={{mb: 2, textTransform: 'none'}}>
-                        Change model
-                    </Button>
                     <Box sx={{
                         display: 'flex',
                         alignItems: 'center',
