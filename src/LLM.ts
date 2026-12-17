@@ -49,7 +49,19 @@ export async function downloadModel(name: string) {
         return;
     }
     dispatch(setDownloadStatus('done'));
-    localStorage.setItem('downloaded_models', JSON.stringify([name]));
+    const downloaded = readDownloadedModels();
+    if (!downloaded.includes(name)) {
+        localStorage.setItem('downloaded_models', JSON.stringify([...downloaded, name]));
+    }
+}
+
+export function readDownloadedModels(): string[] {
+    try {
+        const parsed: unknown = JSON.parse(localStorage.getItem('downloaded_models') ?? '[]');
+        return Array.isArray(parsed) ? parsed.filter((m): m is string => typeof m === 'string') : [];
+    } catch {
+        return [];
+    }
 }
 
 export async function sendPrompt(message: string, maxTokens = 1000, temperature = 0.7) {

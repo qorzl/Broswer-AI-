@@ -1,4 +1,4 @@
-import {downloadModel, interruptPrompt, sendPrompt} from "./LLM.ts";
+import {downloadModel, interruptPrompt, readDownloadedModels, sendPrompt} from "./LLM.ts";
 import {useEffect, useRef, useState, type ChangeEvent} from "react";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
 import {
@@ -27,8 +27,21 @@ import Markdown from "react-markdown";
 import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
 
-const MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
-const MODEL_SIZE_MB = 664;
+const MODELS = [
+    {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B (fast, default)', sizeMb: 664, vramMb: 1129},
+    {id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 1.5B', sizeMb: 900, vramMb: 1630},
+    {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B', sizeMb: 1800, vramMb: 2264},
+    {id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 3B', sizeMb: 1800, vramMb: 2505},
+    {id: 'Phi-3.5-mini-instruct-q4f16_1-MLC', label: 'Phi 3.5 mini (3.8B)', sizeMb: 2200, vramMb: 3673},
+    {id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 7B (strong)', sizeMb: 4300, vramMb: 5107},
+    {id: 'Llama-3.1-8B-Instruct-q4f16_1-MLC', label: 'Llama 3.1 8B (strongest)', sizeMb: 4500, vramMb: 5002},
+];
+const DEFAULT_MODEL = MODELS[0].id;
+const SELECTED_MODEL_KEY = 'selected_model';
+
+function formatSize(mb: number): string {
+    return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`;
+}
 const APPEARANCE_STORAGE_KEY = 'browserllm_appearance';
 const DISCLAIMER_STORAGE_KEY = 'browserllm_disclaimer_hidden';
 const DEFAULT_APPEARANCE = {
@@ -105,6 +118,11 @@ export function App() {
     const [imagesByMessage, setImagesByMessage] = useState<Record<number, ImagePreview[]>>({});
     const [isGenerating, setIsGenerating] = useState(false);
     const [conversationFeedback, setConversationFeedback] = useState('');
+    const [selectedModel, setSelectedModel] = useState(() => {
+        const stored = localStorage.getItem(SELECTED_MODEL_KEY);
+        return MODELS.some(m => m.id === stored) ? stored! : DEFAULT_MODEL;
+    });
+    const modelInfo = MODELS.find(m => m.id === selectedModel) ?? MODELS[0];
     const [alreadyFromCache, setAlreadyFromCache] = useState(false);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -162,7 +180,7 @@ export function App() {
                     const quota = estimate.quota ?? 0;
                     const usage = estimate.usage ?? 0;
                     const remainingMb = (quota - usage) / 1024 / 1024;
-                    if (!alreadyFromCache && remainingMb > 10 && remainingMb < MODEL_SIZE_MB) {
+                    if (!alreadyFromCache && remainingMb > 10 && remainingMb < modelInfo.sizeMb) {
                         dispatch(setCriticalError('Remaining cache storage, that browser allowed is too low'));
                     }
                 }
@@ -171,9 +189,9 @@ export function App() {
             dispatch(setCriticalError('StorageManager API is not supported in your browser'));
         }
 
-        if (localStorage.getItem('downloaded_models')) {
+        if (readDownloadedModels().includes(selectedModel)) {
             setAlreadyFromCache(true);
-            downloadModel(MODEL).then(() => setLoadFinished(true));
+            downloadModel(selectedModel).then(() => setLoadFinished(true));
         }
 
     }, []);
@@ -440,11 +458,41 @@ export function App() {
                                     <Typography sx={{fontSize: 15, fontWeight: 700}}>Set up local AI</Typography>
                                     <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                         {downloadStatus === 'waiting'
-                                            ? `One-time download · ${MODEL_SIZE_MB} MB`
+                                            ? `One-time download · ${formatSize(modelInfo.sizeMb)}`
                                             : downloadStatus}
                                     </Typography>
                                 </Box>
                             </Box>
+                            {!alreadyFromCache && downloadStatus === 'waiting' && (
+                                <Box sx={{mb: 2}}>
+                                    <select
+                                        value={selectedModel}
+                                        onChange={(e) => {
+                                            setSelectedModel(e.target.value);
+                                            localStorage.setItem(SELECTED_MODEL_KEY, e.target.value);
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            padding: '10px',
+                                            borderRadius: 10,
+                                            background: '#15181f',
+                                            color: '#f7f8fa',
+                                            border: '1px solid rgba(255,255,255,0.12)',
+                                        }}
+                                    >
+                                        {MODELS.map(m => (
+                                            <option key={m.id} value={m.id}>
+                                                {m.label} · {formatSize(m.sizeMb)}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {modelInfo.vramMb > MODELS[0].vramMb && (
+                                        <Typography sx={{fontSize: 12, color: '#ffb74d', mt: 1}}>
+                                            Larger models need more RAM/VRAM (about {formatSize(modelInfo.vramMb)} of GPU memory) and are slower to load. If loading fails, pick a smaller model.
+                                        </Typography>
+                                    )}
+                                </Box>
+                            )}
                             {downloadStatus !== 'waiting' && (
                                 <LinearProgress
                                     sx={{
@@ -464,7 +512,7 @@ export function App() {
                                     fullWidth
                                     variant="contained"
                                     startIcon={<Download sx={{fontSize: '18px !important'}}/>}
-                                    onClick={() => downloadModel(MODEL).then(() => setLoadFinished(true))}
+                                    onClick={() => downloadModel(selectedModel).then(() => setLoadFinished(true))}
                                     sx={{
                                         height: 44,
                                         borderRadius: '11px',
