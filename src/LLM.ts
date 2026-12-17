@@ -21,7 +21,7 @@ export async function interruptPrompt() {
     }
 }
 
-export async function downloadModel(name: string) {
+export async function downloadModel(name: string): Promise<boolean> {
 
     try {
         dispatch(setDownloadStatus('loading LLM library'));
@@ -46,13 +46,14 @@ export async function downloadModel(name: string) {
         }
         dispatch(setDownloadStatus('Error. Please check that WebGPU is enabled https://webgpureport.org'));
         console.error(error);
-        return;
+        return false;
     }
     dispatch(setDownloadStatus('done'));
     const downloaded = readDownloadedModels();
     if (!downloaded.includes(name)) {
         localStorage.setItem('downloaded_models', JSON.stringify([...downloaded, name]));
     }
+    return true;
 }
 
 export function readDownloadedModels(): string[] {

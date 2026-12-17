@@ -13,6 +13,8 @@ import {
     Drawer,
     FormControlLabel,
     IconButton,
+    ListSubheader,
+    MenuItem,
     Paper,
     Slider,
     TextField,
@@ -28,13 +30,16 @@ import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
 
 const MODELS = [
-    {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B (fast, default)', sizeMb: 664, vramMb: 1129},
-    {id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 1.5B', sizeMb: 900, vramMb: 1630},
-    {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B', sizeMb: 1800, vramMb: 2264},
-    {id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 3B', sizeMb: 1800, vramMb: 2505},
-    {id: 'Phi-3.5-mini-instruct-q4f16_1-MLC', label: 'Phi 3.5 mini (3.8B)', sizeMb: 2200, vramMb: 3673},
-    {id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 7B (strong)', sizeMb: 4300, vramMb: 5107},
-    {id: 'Llama-3.1-8B-Instruct-q4f16_1-MLC', label: 'Llama 3.1 8B (strongest)', sizeMb: 4500, vramMb: 5002},
+    {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B (default)', sizeMb: 664, vramMb: 1129, group: 'Small & fast'},
+    {id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 0.5B', sizeMb: 945, vramMb: 1200, group: 'Small & fast'},
+    {id: 'SmolLM2-1.7B-Instruct-q4f16_1-MLC', label: 'SmolLM2 1.7B', sizeMb: 1700, vramMb: 2300, group: 'Small & fast'},
+    {id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 1.5B', sizeMb: 900, vramMb: 1630, group: 'Balanced'},
+    {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B', sizeMb: 1800, vramMb: 2264, group: 'Balanced'},
+    {id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 3B', sizeMb: 1800, vramMb: 2505, group: 'Balanced'},
+    {id: 'gemma-2-2b-it-q4f16_1-MLC', label: 'Gemma 2 2B', sizeMb: 1900, vramMb: 2800, group: 'Balanced'},
+    {id: 'Phi-3.5-mini-instruct-q4f16_1-MLC', label: 'Phi 3.5 mini (3.8B)', sizeMb: 2200, vramMb: 3673, group: 'More capable'},
+    {id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 7B', sizeMb: 4300, vramMb: 5107, group: 'More capable'},
+    {id: 'Llama-3.1-8B-Instruct-q4f16_1-MLC', label: 'Llama 3.1 8B', sizeMb: 4500, vramMb: 5002, group: 'More capable'},
 ];
 const DEFAULT_MODEL = MODELS[0].id;
 const SELECTED_MODEL_KEY = 'selected_model';
@@ -191,7 +196,7 @@ export function App() {
 
         if (readDownloadedModels().includes(selectedModel)) {
             setAlreadyFromCache(true);
-            downloadModel(selectedModel).then(() => setLoadFinished(true));
+            downloadModel(selectedModel).then(setLoadFinished);
         }
 
     }, []);
@@ -337,7 +342,7 @@ export function App() {
                                 BrowserLLM
                             </Typography>
                             <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 0.35}}>
-                                Llama 3.2 · 1B
+                                {modelInfo.label}
                             </Typography>
                         </Box>
                     </Box>
@@ -465,27 +470,46 @@ export function App() {
                             </Box>
                             {!alreadyFromCache && downloadStatus === 'waiting' && (
                                 <Box sx={{mb: 2}}>
-                                    <select
+                                    <TextField
+                                        select
+                                        fullWidth
+                                        label="Choose a model"
                                         value={selectedModel}
                                         onChange={(e) => {
                                             setSelectedModel(e.target.value);
                                             localStorage.setItem(SELECTED_MODEL_KEY, e.target.value);
                                         }}
-                                        style={{
-                                            width: '100%',
-                                            padding: '10px',
-                                            borderRadius: 10,
-                                            background: '#15181f',
-                                            color: '#f7f8fa',
-                                            border: '1px solid rgba(255,255,255,0.12)',
+                                        SelectProps={{
+                                            MenuProps: {
+                                                PaperProps: {
+                                                    sx: {
+                                                        maxHeight: 360,
+                                                        bgcolor: '#15181f',
+                                                        border: '1px solid rgba(255,255,255,0.1)',
+                                                    },
+                                                },
+                                            },
+                                        }}
+                                        sx={{
+                                            mb: 0.5,
+                                            '& .MuiOutlinedInput-root': {borderRadius: '10px', bgcolor: '#15181f'},
+                                            '& .MuiSelect-select': {py: 1.25},
                                         }}
                                     >
-                                        {MODELS.map(m => (
-                                            <option key={m.id} value={m.id}>
-                                                {m.label} · {formatSize(m.sizeMb)}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        {Array.from(new Set(MODELS.map(model => model.group))).map(group => [
+                                            <ListSubheader
+                                                key={`${group}-header`}
+                                                sx={{bgcolor: '#15181f', color: '#aaa2ff', fontSize: 11, lineHeight: '32px'}}
+                                            >
+                                                {group}
+                                            </ListSubheader>,
+                                            ...MODELS.filter(model => model.group === group).map(model => (
+                                                <MenuItem key={model.id} value={model.id} sx={{fontSize: 13}}>
+                                                    {model.label} · {formatSize(model.sizeMb)}
+                                                </MenuItem>
+                                            )),
+                                        ])}
+                                    </TextField>
                                     {modelInfo.vramMb > MODELS[0].vramMb && (
                                         <Typography sx={{fontSize: 12, color: '#ffb74d', mt: 1}}>
                                             Larger models need more RAM/VRAM (about {formatSize(modelInfo.vramMb)} of GPU memory) and are slower to load. If loading fails, pick a smaller model.
@@ -512,7 +536,7 @@ export function App() {
                                     fullWidth
                                     variant="contained"
                                     startIcon={<Download sx={{fontSize: '18px !important'}}/>}
-                                    onClick={() => downloadModel(selectedModel).then(() => setLoadFinished(true))}
+                                    onClick={() => downloadModel(selectedModel).then(setLoadFinished)}
                                     sx={{
                                         height: 44,
                                         borderRadius: '11px',
@@ -637,7 +661,7 @@ export function App() {
                         {pendingImages.length > 0 && (
                             <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '760px'}}>
                                 <Typography sx={{mb: 0.75, fontSize: 11, color: 'text.secondary'}}>
-                                    Image previews only — Llama 3.2 will not analyze them.
+                                    Image previews only — the selected model does not analyze them.
                                 </Typography>
                                 <Box sx={{display: 'flex', gap: 1, overflowX: 'auto'}}>
                                     {pendingImages.map(image => (
@@ -1005,7 +1029,7 @@ export function App() {
                             <Memory/>
                         </Box>
                         <Box>
-                            <Typography sx={{fontSize: 13, fontWeight: 700}}>Llama 3.2 · 1B</Typography>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>{modelInfo.label}</Typography>
                             <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                 {loadFinished ? 'Model ready' : 'Model not loaded'}
                             </Typography>
