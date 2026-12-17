@@ -31,3 +31,20 @@ test('rejects malformed saved data rather than silently overwriting it', () => {
     store.setItem(CHAT_HISTORY_KEY, '{');
     assert.throws(() => readChats(store), SyntaxError);
 });
+
+test('preserves image prompts as text without saving image data', () => {
+    const store = storage();
+    const chats = saveChat([], 'vision', [
+        {role: 'user', content: [
+            {type: 'text', text: 'What is in this picture?'},
+            {type: 'image_url', image_url: {url: 'data:image/png;base64,private-image-data'}},
+        ]},
+        {role: 'assistant', content: 'A cat.'},
+    ]);
+    writeChats(store, chats);
+    const restored = readChats(store);
+    assert.equal(restored[0].title, 'What is in this picture? [Image attachment not saved]');
+    assert.equal(restored[0].messages[0].content, 'What is in this picture?\n[Image attachment not saved]');
+    assert.equal(restored[0].messages[1].content, 'A cat.');
+    assert.ok(!store.getItem(CHAT_HISTORY_KEY).includes('private-image-data'));
+});

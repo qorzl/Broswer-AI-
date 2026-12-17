@@ -9,6 +9,14 @@ export type SavedChat = {
 
 export const CHAT_HISTORY_KEY = 'browserllm_chat_history_v1';
 
+export function messageText(message: ChatCompletionMessageParam): string {
+    if (typeof message.content === 'string') return message.content;
+    if (message.role === 'user' && Array.isArray(message.content)) {
+        return message.content.map(part => part.type === 'text' ? part.text : '[Image attachment not saved]').join('\n');
+    }
+    return '';
+}
+
 export function readChats(storage: Storage): SavedChat[] {
     const raw = storage.getItem(CHAT_HISTORY_KEY);
     if (!raw) return [];
@@ -27,10 +35,10 @@ export function readChats(storage: Storage): SavedChat[] {
 }
 
 export function saveChat(chats: SavedChat[], id: string, messages: ChatCompletionMessageParam[]): SavedChat[] {
-    const textMessages = messages.filter(message =>
-        (message.role === 'user' || message.role === 'assistant')
-        && typeof message.content === 'string',
-    );
+    const textMessages: ChatCompletionMessageParam[] = messages.flatMap(message => {
+        if (message.role !== 'user' && message.role !== 'assistant') return [];
+        return [{role: message.role, content: messageText(message)}];
+    });
     if (!textMessages.length) return chats.filter(chat => chat.id !== id);
     const first = textMessages.find(message => message.role === 'user');
     const title = typeof first?.content === 'string'

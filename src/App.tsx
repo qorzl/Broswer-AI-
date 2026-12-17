@@ -1,4 +1,4 @@
-import {downloadModel, getModels, interruptPrompt, readDownloadedModels, sendPrompt, unloadModel} from "./LLM.ts";
+import {downloadModel, getModels, interruptPrompt, readDownloadedModels, sendPrompt, unloadModel, VISION_MODEL} from "./LLM.ts";
 import {useEffect, useRef, useState, type ChangeEvent} from "react";
 import type {ModelRecord} from "@mlc-ai/web-llm";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
@@ -28,7 +28,7 @@ import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memor
 import Markdown from "react-markdown";
 import {setCriticalError, setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
-import {readChats, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
+import {messageText, readChats, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
 
 const DEFAULT_MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 const PREVIOUS_DEFAULT_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
@@ -39,8 +39,9 @@ function formatSize(mb: number): string {
 }
 
 function modelLabel(model: ModelRecord): string {
-    return model.model_id.replace('-q4f16_1-MLC', ' (16-bit)')
+    const label = model.model_id.replace('-q4f16_1-MLC', ' (16-bit)')
         .replace('-q4f32_1-MLC', ' (32-bit)').replace(/-1k$/, ' · 1k context');
+    return model.model_id === VISION_MODEL ? `${label} · image analysis` : label;
 }
 
 function needsF16(model: ModelRecord): boolean {
@@ -85,6 +86,8 @@ type ImagePreview = {
     id: string;
     name: string;
     url: string;
+    file: File;
+    analyzed: boolean;
 };
 
 function readAppearance(): Appearance {
@@ -274,7 +277,7 @@ export function App() {
         const previews = files.map(file => {
             const url = URL.createObjectURL(file);
             imageUrlsRef.current.add(url);
-            return {id: url, name: file.name, url};
+            return {id: url, name: file.name, url, file, analyzed: selectedModel === VISION_MODEL};
         });
         setPendingImages(current => [...current, ...previews]);
         event.currentTarget.value = '';
@@ -368,7 +371,7 @@ export function App() {
             .filter(message => message.role === 'user' || message.role === 'assistant')
             .map(message => {
                 const speaker = message.role === 'assistant' ? 'Assistant' : 'You';
-                const content = typeof message.content === 'string' ? message.content : '';
+                const content = messageText(message);
                 return `## ${speaker}\n\n${content}`;
             })
             .join('\n\n');
@@ -415,7 +418,8 @@ export function App() {
             setPendingImages([]);
         }
         setIsGenerating(true);
-        sendPrompt(inputValue.trim(), effectiveResponseLength, responseTemperature)
+        const images = selectedModel === VISION_MODEL ? pendingImages.map(image => image.file) : [];
+        sendPrompt(inputValue.trim(), effectiveResponseLength, responseTemperature, images)
             .catch(reportGenerationError)
             .finally(() => setIsGenerating(false));
         setInputValue('');
@@ -754,14 +758,13 @@ export function App() {
                                                 key={image.id}
                                                 component="img"
                                                 src={image.url}
-                                                alt={`${image.name} (preview only; not analyzed by the model)`}
+                                                alt={image.analyzed ? image.name : `${image.name} (preview only; not analyzed by the model)`}
                                                 sx={{display: 'block', maxWidth: '100%', maxHeight: 280, borderRadius: '10px', objectFit: 'cover'}}
                                             />
                                         ))}
                                     </Box>
                                 )}
-                                {/* @ts-ignore */}
-                                <Markdown>{message.content}</Markdown>
+                                <Markdown>{messageText(message)}</Markdown>
                             </Paper>
                         ))}
                         <div ref={messagesEndRef}/>
@@ -783,7 +786,9 @@ export function App() {
                         {pendingImages.length > 0 && (
                             <Box sx={{mx: 'auto', mb: 1, width: '100%', maxWidth: '760px'}}>
                                 <Typography sx={{mb: 0.75, fontSize: 11, color: 'text.secondary'}}>
-                                    Image previews only — the selected model does not analyze them.
+                                    {selectedModel === VISION_MODEL
+                                        ? 'Images will be analyzed locally. Images are not saved in chat history.'
+                                        : 'Image previews only — the selected model does not analyze them.'}
                                 </Typography>
                                 <Box sx={{display: 'flex', gap: 1, overflowX: 'auto'}}>
                                     {pendingImages.map(image => (
