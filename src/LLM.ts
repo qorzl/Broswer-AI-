@@ -1,19 +1,12 @@
-import type {ChatCompletionMessageParam} from "@mlc-ai/web-llm/lib/openai_api_protocols/chat_completion";
+import type {ChatCompletionMessageParam, ChatCompletionUserMessageParam} from "@mlc-ai/web-llm/lib/openai_api_protocols/chat_completion";
 import type {MLCEngine} from "@mlc-ai/web-llm";
-import {setDownloadStatus, setMessageHistory, setCriticalError} from "./redux/llmSlice.ts";
+import {setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
 import {dispatch, getState} from "./redux/store.ts";
 
-let libraryCache: any = null;
+export const VISION_MODEL = 'Phi-3.5-vision-instruct-q4f16_1-MLC';
 
-async function getLibrary() {
-    if (libraryCache) {
-        return libraryCache;
-    }
-    const {CreateMLCEngine} = await import("@mlc-ai/web-llm");
-    return {CreateMLCEngine};
-}
-
-let model: MLCEngine;
+let model: MLCEngine | undefined;
+let activeModelId: string | undefined;
 
 export async function interruptPrompt() {
     if (model) {
@@ -21,62 +14,77 @@ export async function interruptPrompt() {
     }
 }
 
-export async function downloadModel(name: string): Promise<boolean> {
-
+export async function downloadModel(name: string): Promise<void> {
     try {
         dispatch(setDownloadStatus('loading LLM library'));
-        const {CreateMLCEngine} = await getLibrary();
+        const {CreateMLCEngine} = await import("@mlc-ai/web-llm");
         dispatch(setDownloadStatus('loading model ' + name));
-        // List of all models https://mlc.ai/models
-        model = await CreateMLCEngine(
-            name,
-            {
-                initProgressCallback: (p: any) => {
-                    if (p?.text) {
-                        dispatch(setDownloadStatus(p.text));
-                    }
-                }
-            }
-        );
-    } catch (error: any) {
-        if (error.message) {
-            dispatch(setCriticalError(error.message));
-        } else {
-            dispatch(setCriticalError(JSON.stringify(error)));
+        if (model) {
+            const previous = model;
+            model = undefined;
+            activeModelId = undefined;
+            await previous.unload();
         }
-        dispatch(setDownloadStatus('Error. Please check that WebGPU is enabled https://webgpureport.org'));
+        model = await CreateMLCEngine(name, {
+            initProgressCallback: progress => {
+                if (progress.text) dispatch(setDownloadStatus(progress.text));
+            },
+        });
+        activeModelId = name;
+    } catch (error) {
+        dispatch(setDownloadStatus('Model could not be loaded.'));
         console.error(error);
-        return false;
+        throw error;
     }
     dispatch(setDownloadStatus('done'));
     const downloaded = readDownloadedModels();
     if (!downloaded.includes(name)) {
         localStorage.setItem('downloaded_models', JSON.stringify([...downloaded, name]));
     }
-    return true;
 }
 
 export function readDownloadedModels(): string[] {
     try {
         const parsed: unknown = JSON.parse(localStorage.getItem('downloaded_models') ?? '[]');
         return Array.isArray(parsed) ? parsed.filter((m): m is string => typeof m === 'string') : [];
-    } catch {
+    } catch (error) {
+        console.error('Could not read the downloaded-model list:', error);
         return [];
     }
 }
 
-export async function sendPrompt(message: string, maxTokens = 1000, temperature = 0.7) {
+function fileToDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error(`Could not read image ${file.name}`));
+        };
+        reader.onerror = () => reject(reader.error ?? new Error(`Could not read image ${file.name}`));
+        reader.readAsDataURL(file);
+    });
+}
+
+export async function sendPrompt(message: string, maxTokens = 1000, temperature = 0.7, images: File[] = []) {
+    if (!model || !activeModelId) throw new Error("Model not loaded");
+
     const messagesHistory = getState(state => state.llm.messageHistory);
-    const newUserMessage: ChatCompletionMessageParam = {role: 'user', content: message};
+    const compatibleHistory: ChatCompletionMessageParam[] = messagesHistory.map(entry => {
+        if (activeModelId === VISION_MODEL || entry.role !== 'user' || !Array.isArray(entry.content)) return entry;
+        return {...entry, content: entry.content.filter(part => part.type === 'text').map(part => part.text).join('\n')};
+    });
+    const content: ChatCompletionUserMessageParam['content'] = activeModelId === VISION_MODEL && images.length
+        ? [{type: 'text', text: message}, ...await Promise.all(images.map(async file => ({
+            type: 'image_url' as const,
+            image_url: {url: await fileToDataUrl(file)},
+        })))]
+        : message;
+    const newUserMessage: ChatCompletionMessageParam = {role: 'user', content};
     let updatedHistory = [...messagesHistory, newUserMessage];
     dispatch(setMessageHistory(updatedHistory));
 
-    if (!model) {
-        throw new Error("Model not loaded");
-    }
-
     const stream = await model.chat.completions.create({
-        messages: updatedHistory,
+        messages: [...compatibleHistory, newUserMessage],
         stream: true,
         max_tokens: maxTokens,
         temperature,

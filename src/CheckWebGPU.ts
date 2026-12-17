@@ -3,38 +3,33 @@ export async function isWebGPUok(): Promise<true | string> {
         return 'WebGPU is NOT supported on this browser.';
     }
 
-    const adapter = await navigator.gpu.requestAdapter();
+    let adapter: GPUAdapter | null;
+    try {
+        adapter = await navigator.gpu.requestAdapter();
+    } catch (error) {
+        return 'WebGPU adapter check failed: ' + (error instanceof Error ? error.message : String(error));
+    }
     if (!adapter) {
         return 'WebGPU Adapter not found.';
-    }
-
-    const device = await adapter.requestDevice();
-    if (!device) {
-        return 'WebGPU Device not available.';
     }
 
     if (!adapter.features.has('shader-f16')) {
         return 'WebGPU "shader-f16" feature is NOT supported on this device.';
     }
 
-    // Minimal Compute Shader WGSL code for test
-    const shaderCode = `
-    @compute @workgroup_size(1)
-    fn main() {
-      // simple no-op compute shader
-    }
-  `;
-
     try {
-        const shaderModule = device.createShaderModule({code: shaderCode});
-        const info = await shaderModule.getCompilationInfo();
-        if (info.messages.some(msg => msg.type === 'error')) {
-            return 'ShaderModule compilation errors:' + JSON.stringify(info.messages);
+        const device = await adapter.requestDevice();
+        try {
+            const shaderModule = device.createShaderModule({code: '@compute @workgroup_size(1) fn main() {}'});
+            const info = await shaderModule.getCompilationInfo();
+            if (info.messages.some(msg => msg.type === 'error')) {
+                return 'ShaderModule compilation errors:' + JSON.stringify(info.messages);
+            }
+            return true;
+        } finally {
+            device.destroy();
         }
-
-        console.log('ShaderModule compiled successfully. WebGPU is working.');
-        return true;
     } catch (err) {
-        return 'ShaderModule creation failed:' + JSON.stringify(err);
+        return 'WebGPU device check failed: ' + (err instanceof Error ? err.message : String(err));
     }
 }
