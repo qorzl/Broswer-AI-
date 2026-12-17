@@ -31,7 +31,7 @@ export const llmSlice = createSlice({
         },
         setCriticalError: (
             state,
-            {payload}: { payload: string }
+            {payload}: { payload: string | false }
         ) => {
             state.criticalError = payload;
         },

@@ -13,9 +13,9 @@ HackerNews discussion: https://news.ycombinator.com/item?id=44767775
 - No need to install any program
 - No need to download files to your device (model is cached in browser via [CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage))
 - Site will ask before downloading large files (LLM model) to browser cache
-- Choose from ten local models, from compact fast options to larger, more capable models; the default is Llama-3.2-1B
+- Search WebLLM's built-in 4-bit language models, sorted by estimated GPU memory; smaller models are recommended for weaker GPUs. New users start with SmolLM2 360M (16-bit, or 32-bit if shader-f16 is unavailable). Actual memory and download sizes vary by device.
+- Switch models in Settings. Text chat history is saved locally in the browser; use the history button to start, reopen, or delete chats. Image previews are not saved or sent to the model. Clearing browser data removes saved chats.
 - Hosted on GitHub Pages from this repo - secure, because you can see what you're running
-- Default model: Llama-3.2-1B
 
 ## WebGPU Browser and OS Compatibility
 <picture>

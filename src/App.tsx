@@ -1,8 +1,10 @@
-import {downloadModel, interruptPrompt, readDownloadedModels, sendPrompt} from "./LLM.ts";
+import {downloadModel, getModels, interruptPrompt, readDownloadedModels, sendPrompt, unloadModel} from "./LLM.ts";
 import {useEffect, useRef, useState, type ChangeEvent} from "react";
+import type {ModelRecord} from "@mlc-ai/web-llm";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
 import {
     AppBar,
+    Autocomplete,
     Box,
     Button,
     Checkbox,
@@ -13,8 +15,6 @@ import {
     Drawer,
     FormControlLabel,
     IconButton,
-    ListSubheader,
-    MenuItem,
     Paper,
     Slider,
     TextField,
@@ -24,28 +24,33 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop} from "@mui/icons-material";
+import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, History, Add} from "@mui/icons-material";
 import Markdown from "react-markdown";
-import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
+import {setCriticalError, setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
+import {readChats, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
 
-const MODELS = [
-    {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B (default)', sizeMb: 664, vramMb: 1129, group: 'Small & fast'},
-    {id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 0.5B', sizeMb: 945, vramMb: 1200, group: 'Small & fast'},
-    {id: 'SmolLM2-1.7B-Instruct-q4f16_1-MLC', label: 'SmolLM2 1.7B', sizeMb: 1700, vramMb: 2300, group: 'Small & fast'},
-    {id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 1.5B', sizeMb: 900, vramMb: 1630, group: 'Balanced'},
-    {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B', sizeMb: 1800, vramMb: 2264, group: 'Balanced'},
-    {id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 3B', sizeMb: 1800, vramMb: 2505, group: 'Balanced'},
-    {id: 'gemma-2-2b-it-q4f16_1-MLC', label: 'Gemma 2 2B', sizeMb: 1900, vramMb: 2800, group: 'Balanced'},
-    {id: 'Phi-3.5-mini-instruct-q4f16_1-MLC', label: 'Phi 3.5 mini (3.8B)', sizeMb: 2200, vramMb: 3673, group: 'More capable'},
-    {id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 7B', sizeMb: 4300, vramMb: 5107, group: 'More capable'},
-    {id: 'Llama-3.1-8B-Instruct-q4f16_1-MLC', label: 'Llama 3.1 8B', sizeMb: 4500, vramMb: 5002, group: 'More capable'},
-];
-const DEFAULT_MODEL = MODELS[0].id;
+const DEFAULT_MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+const PREVIOUS_DEFAULT_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const SELECTED_MODEL_KEY = 'selected_model';
 
 function formatSize(mb: number): string {
     return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`;
+}
+
+function modelLabel(model: ModelRecord): string {
+    return model.model_id.replace('-q4f16_1-MLC', ' (16-bit)')
+        .replace('-q4f32_1-MLC', ' (32-bit)').replace(/-1k$/, ' · 1k context');
+}
+
+function needsF16(model: ModelRecord): boolean {
+    return model.model_id.includes('-q4f16_') || !!model.required_features?.includes('shader-f16');
+}
+
+function modelGroup(model: ModelRecord): string {
+    const mb = model.vram_required_MB;
+    return mb === undefined || mb > 3000 ? 'Larger / advanced'
+        : mb <= 1500 ? 'Lowest memory (up to 1.5 GB)' : 'Moderate memory (1.5–3 GB)';
 }
 const APPEARANCE_STORAGE_KEY = 'browserllm_appearance';
 const DISCLAIMER_STORAGE_KEY = 'browserllm_disclaimer_hidden';
@@ -123,14 +128,26 @@ export function App() {
     const [imagesByMessage, setImagesByMessage] = useState<Record<number, ImagePreview[]>>({});
     const [isGenerating, setIsGenerating] = useState(false);
     const [conversationFeedback, setConversationFeedback] = useState('');
-    const [selectedModel, setSelectedModel] = useState(() => {
-        const stored = localStorage.getItem(SELECTED_MODEL_KEY);
-        return MODELS.some(m => m.id === stored) ? stored! : DEFAULT_MODEL;
-    });
-    const modelInfo = MODELS.find(m => m.id === selectedModel) ?? MODELS[0];
-    const [alreadyFromCache, setAlreadyFromCache] = useState(false);
+    const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem(SELECTED_MODEL_KEY)
+        ?? (readDownloadedModels().includes(PREVIOUS_DEFAULT_MODEL) ? PREVIOUS_DEFAULT_MODEL : DEFAULT_MODEL));
+    const [models, setModels] = useState<ModelRecord[]>([]);
+    const [supportsF16, setSupportsF16] = useState<boolean | null>(null);
+    const [isLoadingModel, setIsLoadingModel] = useState(true);
+    const modelInfo = models.find(model => model.model_id === selectedModel);
     const [loadFinished, setLoadFinished] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [historyState] = useState(() => {
+        try {
+            return {chats: readChats(localStorage), error: ''};
+        } catch (error) {
+            console.error('Could not read chat history:', error);
+            return {chats: [] as SavedChat[], error: 'Could not read saved chats. History will not be overwritten.'};
+        }
+    });
+    const [chats, setChats] = useState(historyState.chats);
+    const [historyError, setHistoryError] = useState(historyState.error);
+    const [activeChatId, setActiveChatId] = useState<string | null>(null);
     const [offlineInfoOpen, setOfflineInfoOpen] = useState(false);
     const [disclaimerOpen, setDisclaimerOpen] = useState(
         () => localStorage.getItem(DISCLAIMER_STORAGE_KEY) !== 'true',
@@ -141,6 +158,10 @@ export function App() {
     const [responseLength, setResponseLength] = useState(
         () => readNumericSetting('response_length', 1000, 256, 2048),
     );
+    const responseLimit = modelInfo?.overrides?.context_window_size
+        ? Math.min(2048, Math.max(256, Math.floor(modelInfo.overrides.context_window_size / 2)))
+        : 2048;
+    const effectiveResponseLength = Math.min(responseLength, responseLimit);
     const [responseTemperature, setResponseTemperature] = useState(
         () => readNumericSetting('response_temperature', 0.7, 0, 1.5),
     );
@@ -151,6 +172,30 @@ export function App() {
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const imageUrlsRef = useRef(new Set<string>());
+    const chatsRef = useRef(chats);
+    const activeChatRef = useRef(activeChatId);
+    const messagesRef = useRef(messageHistory);
+    activeChatRef.current = activeChatId;
+    messagesRef.current = messageHistory;
+
+    function updateChats(next: SavedChat[]) {
+        chatsRef.current = next;
+        setChats(next);
+        if (historyState.error) return;
+        try {
+            writeChats(localStorage, next);
+            setHistoryError('');
+        } catch (error) {
+            console.error('Could not save chat history:', error);
+            setHistoryError('Could not save chats on this device. Storage may be full or unavailable.');
+        }
+    }
+
+    function flushChat() {
+        if (activeChatRef.current) {
+            updateChats(saveChat(chatsRef.current, activeChatRef.current, messagesRef.current));
+        }
+    }
 
     useEffect(() => {
         localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
@@ -170,35 +215,44 @@ export function App() {
     }, [chatFontSize]);
 
     useEffect(() => {
-        isWebGPUok().then(trueOrError => {
-                if (trueOrError !== true) {
-                    dispatch(setCriticalError('WebGPU error: ' + trueOrError));
-                }
+        async function initialize() {
+            try {
+                const result = await isWebGPUok();
+                if (result !== true) throw new Error('WebGPU error: ' + result);
+                if (!('caches' in window)) throw new Error('Cache API is not supported in your browser');
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) throw new Error('WebGPU adapter not found');
+                const f16 = adapter.features.has('shader-f16');
+                setSupportsF16(f16);
+                const catalog = await getModels();
+                if (!catalog.length) throw new Error('No compatible model choices were found.');
+                setModels(catalog);
+                const requested = catalog.find(model => model.model_id === selectedModel);
+                const initial = requested && (f16 || !needsF16(requested))
+                    ? requested
+                    : catalog.find(model => f16 || !needsF16(model));
+                if (!initial) throw new Error('No models support this GPU.');
+                setSelectedModel(initial.model_id);
+            } catch (error) {
+                console.error('Could not initialize model selection:', error);
+                dispatch(setCriticalError(error instanceof Error ? error.message : String(error)));
+            } finally {
+                setIsLoadingModel(false);
             }
-        )
-        if (!('caches' in window)) {
-            dispatch(setCriticalError('Cache API is not supported in your browser'));
         }
-        if (navigator.storage && navigator.storage.estimate) {
-            navigator.storage.estimate().then(estimate => {
-                if (estimate) {
-                    const quota = estimate.quota ?? 0;
-                    const usage = estimate.usage ?? 0;
-                    const remainingMb = (quota - usage) / 1024 / 1024;
-                    if (!alreadyFromCache && remainingMb > 10 && remainingMb < modelInfo.sizeMb) {
-                        dispatch(setCriticalError('Remaining cache storage, that browser allowed is too low'));
-                    }
-                }
-            });
-        } else {
-            dispatch(setCriticalError('StorageManager API is not supported in your browser'));
-        }
+        void initialize();
+    }, []);
 
-        if (readDownloadedModels().includes(selectedModel)) {
-            setAlreadyFromCache(true);
-            downloadModel(selectedModel).then(setLoadFinished);
-        }
+    useEffect(() => {
+        if (!activeChatId) return;
+        const timer = window.setTimeout(flushChat, 800);
+        return () => window.clearTimeout(timer);
+    }, [activeChatId, messageHistory]);
 
+    useEffect(() => {
+        const saveBeforeLeaving = () => flushChat();
+        window.addEventListener('beforeunload', saveBeforeLeaving);
+        return () => window.removeEventListener('beforeunload', saveBeforeLeaving);
     }, []);
 
     useEffect(() => {
@@ -232,13 +286,81 @@ export function App() {
         setPendingImages(current => current.filter(item => item.id !== image.id));
     }
 
-    function clearConversation() {
+    function clearPreviews() {
         imageUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
         imageUrlsRef.current.clear();
         setPendingImages([]);
         setImagesByMessage({});
         setConversationFeedback('');
+    }
+
+    function clearConversation() {
+        if (activeChatRef.current) {
+            updateChats(chatsRef.current.filter(chat => chat.id !== activeChatRef.current));
+        }
+        activeChatRef.current = null;
+        setActiveChatId(null);
+        clearPreviews();
         dispatch(setMessageHistory([]));
+    }
+
+    function newChat() {
+        flushChat();
+        activeChatRef.current = null;
+        setActiveChatId(null);
+        clearPreviews();
+        dispatch(setMessageHistory([]));
+        setHistoryOpen(false);
+    }
+
+    function openChat(chat: SavedChat) {
+        flushChat();
+        clearPreviews();
+        activeChatRef.current = chat.id;
+        setActiveChatId(chat.id);
+        dispatch(setMessageHistory(chat.messages));
+        setHistoryOpen(false);
+    }
+
+    function deleteChat(chat: SavedChat) {
+        if (!window.confirm(`Delete "${chat.title}"?`)) return;
+        if (activeChatRef.current === chat.id) {
+            clearConversation();
+        } else {
+            flushChat();
+            updateChats(chatsRef.current.filter(item => item.id !== chat.id));
+        }
+    }
+
+    async function loadSelectedModel() {
+        if (isLoadingModel || !modelInfo || (supportsF16 === false && needsF16(modelInfo))) return;
+        setIsLoadingModel(true);
+        dispatch(setCriticalError(false));
+        try {
+            const loaded = await downloadModel(selectedModel);
+            setLoadFinished(loaded);
+            if (loaded) localStorage.setItem(SELECTED_MODEL_KEY, selectedModel);
+        } catch (error) {
+            reportGenerationError(error);
+        } finally {
+            setIsLoadingModel(false);
+        }
+    }
+
+    async function changeModel() {
+        if (isLoadingModel || isGenerating) return;
+        setSettingsOpen(false);
+        setIsLoadingModel(true);
+        setLoadFinished(false);
+        dispatch(setCriticalError(false));
+        try {
+            await unloadModel();
+        } catch (error) {
+            reportGenerationError(error);
+        } finally {
+            dispatch(setDownloadStatus('waiting'));
+            setIsLoadingModel(false);
+        }
     }
 
     function getConversationMarkdown() {
@@ -283,12 +405,17 @@ export function App() {
     function submitPrompt(e: { preventDefault: () => void; }) {
         e.preventDefault();
         if (!inputValue.trim() || !loadFinished || isGenerating) return;
+        if (!activeChatRef.current) {
+            const id = crypto.randomUUID();
+            activeChatRef.current = id;
+            setActiveChatId(id);
+        }
         if (pendingImages.length) {
             setImagesByMessage(current => ({...current, [messageHistory.length]: pendingImages}));
             setPendingImages([]);
         }
         setIsGenerating(true);
-        sendPrompt(inputValue.trim(), responseLength, responseTemperature)
+        sendPrompt(inputValue.trim(), effectiveResponseLength, responseTemperature)
             .catch(reportGenerationError)
             .finally(() => setIsGenerating(false));
         setInputValue('');
@@ -342,10 +469,17 @@ export function App() {
                                 BrowserLLM
                             </Typography>
                             <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 0.35}}>
-                                {modelInfo.label}
+                                {modelInfo ? modelLabel(modelInfo) : 'Choose a model'}
                             </Typography>
                         </Box>
                     </Box>
+                    <IconButton
+                        aria-label="Open chat history"
+                        onClick={() => setHistoryOpen(true)}
+                        sx={{color: 'text.secondary', mr: 0.5}}
+                    >
+                        <History/>
+                    </IconButton>
                     <Chip
                         size="small"
                         icon={<Lock sx={{'&.MuiChip-icon': {fontSize: '14px !important'}}}/>}
@@ -432,10 +566,16 @@ export function App() {
                             bgcolor: 'rgba(244,67,54,0.08)',
                         }}>
                             <Typography color="error" sx={{fontSize: 13, lineHeight: 1.6}}>{criticalError}</Typography>
+                            <Button size="small" onClick={() => dispatch(setCriticalError(false))}>Dismiss</Button>
                         </Paper>
                     )}
+                    {historyError && (
+                        <Typography role="alert" sx={{mt: 2, color: '#ffb74d', fontSize: 13}}>
+                            {historyError}
+                        </Typography>
+                    )}
 
-                    {!loadFinished && !criticalError && (
+                    {!loadFinished && (
                         <Paper className="setup-card" sx={{
                             width: '100%',
                             maxWidth: '520px',
@@ -457,67 +597,49 @@ export function App() {
                                     bgcolor: 'rgba(124,108,255,0.12)',
                                     color: '#9e96ff',
                                 }}>
-                                    {downloadStatus === 'waiting' ? <Download/> : <Memory/>}
+                                    {isLoadingModel ? <Memory/> : <Download/>}
                                 </Box>
                                 <Box sx={{flexGrow: 1}}>
                                     <Typography sx={{fontSize: 15, fontWeight: 700}}>Set up local AI</Typography>
                                     <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                         {downloadStatus === 'waiting'
-                                            ? `One-time download · ${formatSize(modelInfo.sizeMb)}`
+                                            ? 'Choose a model to download and run locally'
                                             : downloadStatus}
                                     </Typography>
                                 </Box>
                             </Box>
-                            {!alreadyFromCache && downloadStatus === 'waiting' && (
+                            {!isLoadingModel && modelInfo && (
                                 <Box sx={{mb: 2}}>
-                                    <TextField
-                                        select
+                                    <Autocomplete
                                         fullWidth
-                                        label="Choose a model"
-                                        value={selectedModel}
-                                        onChange={(e) => {
-                                            setSelectedModel(e.target.value);
-                                            localStorage.setItem(SELECTED_MODEL_KEY, e.target.value);
+                                        options={models}
+                                        value={modelInfo}
+                                        disableClearable
+                                        groupBy={modelGroup}
+                                        getOptionLabel={model => `${modelLabel(model)}${model.vram_required_MB ? ` · ~${formatSize(Math.ceil(model.vram_required_MB))} GPU memory` : ''}`}
+                                        getOptionDisabled={model => supportsF16 === false && needsF16(model)}
+                                        isOptionEqualToValue={(a, b) => a.model_id === b.model_id}
+                                        onChange={(_, model) => {
+                                            setSelectedModel(model.model_id);
+                                            dispatch(setCriticalError(false));
                                         }}
-                                        SelectProps={{
-                                            MenuProps: {
-                                                PaperProps: {
-                                                    sx: {
-                                                        maxHeight: 360,
-                                                        bgcolor: '#15181f',
-                                                        border: '1px solid rgba(255,255,255,0.1)',
-                                                    },
-                                                },
-                                            },
-                                        }}
+                                        renderInput={params => <TextField {...params} label="Search models" />}
                                         sx={{
                                             mb: 0.5,
                                             '& .MuiOutlinedInput-root': {borderRadius: '10px', bgcolor: '#15181f'},
-                                            '& .MuiSelect-select': {py: 1.25},
                                         }}
-                                    >
-                                        {Array.from(new Set(MODELS.map(model => model.group))).map(group => [
-                                            <ListSubheader
-                                                key={`${group}-header`}
-                                                sx={{bgcolor: '#15181f', color: '#aaa2ff', fontSize: 11, lineHeight: '32px'}}
-                                            >
-                                                {group}
-                                            </ListSubheader>,
-                                            ...MODELS.filter(model => model.group === group).map(model => (
-                                                <MenuItem key={model.id} value={model.id} sx={{fontSize: 13}}>
-                                                    {model.label} · {formatSize(model.sizeMb)}
-                                                </MenuItem>
-                                            )),
-                                        ])}
-                                    </TextField>
-                                    {modelInfo.vramMb > MODELS[0].vramMb && (
+                                    />
+                                    <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 1}}>
+                                        GPU memory is an estimate, not the download size. Smaller models generally run faster; actual requirements vary. The first download may be large.
+                                    </Typography>
+                                    {supportsF16 === false && (
                                         <Typography sx={{fontSize: 12, color: '#ffb74d', mt: 1}}>
-                                            Larger models need more RAM/VRAM (about {formatSize(modelInfo.vramMb)} of GPU memory) and are slower to load. If loading fails, pick a smaller model.
+                                            This GPU lacks shader-f16. Choose a 32-bit model; 16-bit models are disabled.
                                         </Typography>
                                     )}
                                 </Box>
                             )}
-                            {downloadStatus !== 'waiting' && (
+                            {isLoadingModel && (
                                 <LinearProgress
                                     sx={{
                                         mb: 2,
@@ -531,12 +653,12 @@ export function App() {
                                     }}
                                 />
                             )}
-                            {!alreadyFromCache && downloadStatus === 'waiting' && (
+                            {!isLoadingModel && modelInfo && (
                                 <Button
                                     fullWidth
                                     variant="contained"
                                     startIcon={<Download sx={{fontSize: '18px !important'}}/>}
-                                    onClick={() => downloadModel(selectedModel).then(setLoadFinished)}
+                                    onClick={() => void loadSelectedModel()}
                                     sx={{
                                         height: 44,
                                         borderRadius: '11px',
@@ -547,7 +669,7 @@ export function App() {
                                         '&:hover': {bgcolor: '#867aff'},
                                     }}
                                 >
-                                    Download model
+                                    Load model (download if needed)
                                 </Button>
                             )}
                             <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mt: 1.5}}>
@@ -754,6 +876,43 @@ export function App() {
             </Box>
             </Box>
             <Drawer
+                anchor="left"
+                open={historyOpen}
+                onClose={() => setHistoryOpen(false)}
+                PaperProps={{sx: {width: 'min(360px, 92vw)', bgcolor: '#15181f', backgroundImage: 'none'}}}
+            >
+                <Box sx={{p: 2.5}}>
+                    <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2}}>
+                        <Typography sx={{fontSize: 17, fontWeight: 750}}>Chat history</Typography>
+                        <IconButton aria-label="Close chat history" onClick={() => setHistoryOpen(false)}><Close/></IconButton>
+                    </Box>
+                    <Button fullWidth variant="contained" startIcon={<Add/>} disabled={isGenerating}
+                            onClick={newChat} sx={{mb: 2, textTransform: 'none'}}>
+                        New chat
+                    </Button>
+                    <Typography sx={{fontSize: 12, color: 'text.secondary', mb: 2}}>
+                        Text chats are saved on this browser. Image previews are not saved. Clearing browser data removes history.
+                    </Typography>
+                    {historyError && <Typography role="alert" sx={{fontSize: 12, color: '#ffb74d', mb: 1}}>{historyError}</Typography>}
+                    {!chats.length && <Typography sx={{fontSize: 13, color: 'text.secondary'}}>No saved chats yet.</Typography>}
+                    {chats.map(chat => (
+                        <Box key={chat.id} sx={{display: 'flex', alignItems: 'center', mb: 0.5}}>
+                            <Button
+                                disabled={isGenerating}
+                                onClick={() => openChat(chat)}
+                                sx={{flex: 1, minWidth: 0, justifyContent: 'flex-start', textTransform: 'none',
+                                    color: chat.id === activeChatId ? '#b7b2ff' : 'text.primary'}}
+                            >
+                                <Box sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{chat.title}</Box>
+                            </Button>
+                            <IconButton aria-label={`Delete ${chat.title}`} disabled={isGenerating} onClick={() => deleteChat(chat)}>
+                                <DeleteOutline fontSize="small"/>
+                            </IconButton>
+                        </Box>
+                    ))}
+                </Box>
+            </Drawer>
+            <Drawer
                 anchor="right"
                 open={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
@@ -885,14 +1044,14 @@ export function App() {
                         <Box sx={{display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 1}}>
                             <Typography sx={{fontSize: 13, fontWeight: 700}}>Response length</Typography>
                             <Typography sx={{fontSize: 11, color: 'text.secondary'}}>
-                                {responseLength.toLocaleString()} tokens
+                                {effectiveResponseLength.toLocaleString()} tokens
                             </Typography>
                         </Box>
                         <Slider
                             aria-label="Response length"
-                            value={responseLength}
+                            value={effectiveResponseLength}
                             min={256}
-                            max={2048}
+                            max={responseLimit}
                             step={1}
                             onChange={(_, value) => {
                                 if (typeof value === 'number') setResponseLength(value);
@@ -909,6 +1068,11 @@ export function App() {
                             <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Short</Typography>
                             <Typography sx={{fontSize: 10, color: 'text.secondary'}}>Long</Typography>
                         </Box>
+                        {responseLimit < 2048 && (
+                            <Typography sx={{fontSize: 11, color: 'text.secondary', mt: 1}}>
+                                Limited to half this model's context window to leave room for your prompt.
+                            </Typography>
+                        )}
                     </Box>
                     <Divider sx={{borderColor: 'rgba(255,255,255,0.07)', mb: 2}}/>
                     <Box sx={{mb: 2.5}}>
@@ -1029,7 +1193,7 @@ export function App() {
                             <Memory/>
                         </Box>
                         <Box>
-                            <Typography sx={{fontSize: 13, fontWeight: 700}}>{modelInfo.label}</Typography>
+                            <Typography sx={{fontSize: 13, fontWeight: 700}}>{modelInfo ? modelLabel(modelInfo) : 'No model selected'}</Typography>
                             <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 0.25}}>
                                 {loadFinished ? 'Model ready' : 'Model not loaded'}
                             </Typography>
@@ -1047,6 +1211,10 @@ export function App() {
                             }}
                         />
                     </Box>
+                    <Button fullWidth variant="outlined" disabled={!loadFinished || isGenerating || isLoadingModel}
+                            onClick={() => void changeModel()} sx={{mb: 2, textTransform: 'none'}}>
+                        Change model
+                    </Button>
                     <Box sx={{
                         display: 'flex',
                         alignItems: 'center',

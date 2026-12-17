@@ -1,19 +1,26 @@
 import type {ChatCompletionMessageParam} from "@mlc-ai/web-llm/lib/openai_api_protocols/chat_completion";
-import type {MLCEngine} from "@mlc-ai/web-llm";
+import type {MLCEngine, ModelRecord} from "@mlc-ai/web-llm";
 import {setDownloadStatus, setMessageHistory, setCriticalError} from "./redux/llmSlice.ts";
 import {dispatch, getState} from "./redux/store.ts";
 
-let libraryCache: any = null;
-
-async function getLibrary() {
-    if (libraryCache) {
-        return libraryCache;
-    }
-    const {CreateMLCEngine} = await import("@mlc-ai/web-llm");
-    return {CreateMLCEngine};
+export async function getModels(): Promise<ModelRecord[]> {
+    const {prebuiltAppConfig, ModelType} = await import("@mlc-ai/web-llm");
+    return prebuiltAppConfig.model_list
+        .filter(record => (record.model_type === undefined || record.model_type === ModelType.LLM)
+            && /-q4f(?:16|32)_1-MLC/.test(record.model_id))
+        .sort((a, b) => (a.vram_required_MB ?? Infinity) - (b.vram_required_MB ?? Infinity)
+            || a.model_id.localeCompare(b.model_id));
 }
 
-let model: MLCEngine;
+let model: MLCEngine | undefined;
+
+export async function unloadModel() {
+    if (model) {
+        const current = model;
+        model = undefined;
+        await current.unload();
+    }
+}
 
 export async function interruptPrompt() {
     if (model) {
@@ -25,33 +32,36 @@ export async function downloadModel(name: string): Promise<boolean> {
 
     try {
         dispatch(setDownloadStatus('loading LLM library'));
-        const {CreateMLCEngine} = await getLibrary();
+        const {MLCEngine} = await import("@mlc-ai/web-llm");
+        await unloadModel();
         dispatch(setDownloadStatus('loading model ' + name));
-        // List of all models https://mlc.ai/models
-        model = await CreateMLCEngine(
-            name,
-            {
-                initProgressCallback: (p: any) => {
-                    if (p?.text) {
-                        dispatch(setDownloadStatus(p.text));
-                    }
+        model = new MLCEngine({
+            initProgressCallback: (p) => {
+                if (p.text) {
+                    dispatch(setDownloadStatus(p.text));
                 }
             }
-        );
-    } catch (error: any) {
-        if (error.message) {
-            dispatch(setCriticalError(error.message));
-        } else {
-            dispatch(setCriticalError(JSON.stringify(error)));
+        });
+        await model.reload(name);
+    } catch (error: unknown) {
+        try {
+            await unloadModel();
+        } catch (cleanupError) {
+            console.error('Could not unload the failed model:', cleanupError);
         }
-        dispatch(setDownloadStatus('Error. Please check that WebGPU is enabled https://webgpureport.org'));
+        dispatch(setCriticalError(error instanceof Error ? error.message : String(error)));
+        dispatch(setDownloadStatus('waiting'));
         console.error(error);
         return false;
     }
     dispatch(setDownloadStatus('done'));
-    const downloaded = readDownloadedModels();
-    if (!downloaded.includes(name)) {
-        localStorage.setItem('downloaded_models', JSON.stringify([...downloaded, name]));
+    try {
+        const downloaded = readDownloadedModels();
+        if (!downloaded.includes(name)) {
+            localStorage.setItem('downloaded_models', JSON.stringify([...downloaded, name]));
+        }
+    } catch (error) {
+        console.error('Could not remember the downloaded model:', error);
     }
     return true;
 }
