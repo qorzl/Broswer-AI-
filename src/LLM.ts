@@ -2,17 +2,13 @@ import type {ChatCompletionMessageParam, ChatCompletionUserMessageParam} from "@
 import type {MLCEngine, ModelRecord} from "@mlc-ai/web-llm";
 import {setDownloadStatus, setMessageHistory, setCriticalError} from "./redux/llmSlice.ts";
 import {dispatch, getState} from "./redux/store.ts";
+import {selectModels, VISION_MODEL} from "./models.ts";
 
-export const VISION_MODEL = 'Phi-3.5-vision-instruct-q4f16_1-MLC';
+export {VISION_MODEL} from "./models.ts";
 
-export async function getModels(): Promise<ModelRecord[]> {
-    const {prebuiltAppConfig, ModelType} = await import("@mlc-ai/web-llm");
-    return prebuiltAppConfig.model_list
-        .filter(record => record.model_id === VISION_MODEL
-            || ((record.model_type === undefined || record.model_type === ModelType.LLM)
-                && /-q4f(?:16|32)_1-MLC/.test(record.model_id)))
-        .sort((a, b) => (a.vram_required_MB ?? Infinity) - (b.vram_required_MB ?? Infinity)
-            || a.model_id.localeCompare(b.model_id));
+export async function getModels(selectedId?: string): Promise<ModelRecord[]> {
+    const {prebuiltAppConfig} = await import("@mlc-ai/web-llm");
+    return selectModels(prebuiltAppConfig.model_list, selectedId);
 }
 
 let model: MLCEngine | undefined;

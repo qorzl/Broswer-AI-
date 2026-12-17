@@ -24,11 +24,11 @@ import {
     createTheme,
     LinearProgress
 } from "@mui/material";
-import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, Add} from "@mui/icons-material";
+import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, Add, EditOutlined} from "@mui/icons-material";
 import Markdown from "react-markdown";
 import {setCriticalError, setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
-import {messageText, readChats, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
+import {filterChats, messageText, readChats, renameChat, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
 
 const DEFAULT_MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 const PREVIOUS_DEFAULT_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
@@ -150,6 +150,10 @@ export function App() {
     const [chats, setChats] = useState(historyState.chats);
     const [historyError, setHistoryError] = useState(historyState.error);
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
+    const [chatSearch, setChatSearch] = useState('');
+    const [renamingChat, setRenamingChat] = useState<SavedChat | null>(null);
+    const [chatName, setChatName] = useState('');
+    const [renameError, setRenameError] = useState('');
     const [offlineInfoOpen, setOfflineInfoOpen] = useState(false);
     const [disclaimerOpen, setDisclaimerOpen] = useState(
         () => localStorage.getItem(DISCLAIMER_STORAGE_KEY) !== 'true',
@@ -226,7 +230,7 @@ export function App() {
                 if (!adapter) throw new Error('WebGPU adapter not found');
                 const f16 = adapter.features.has('shader-f16');
                 setSupportsF16(f16);
-                const catalog = await getModels();
+                const catalog = await getModels(selectedModel);
                 if (!catalog.length) throw new Error('No compatible model choices were found.');
                 setModels(catalog);
                 const requested = catalog.find(model => model.model_id === selectedModel);
@@ -330,6 +334,24 @@ export function App() {
             flushChat();
             updateChats(chatsRef.current.filter(item => item.id !== chat.id));
         }
+    }
+
+    function startRename(chat: SavedChat) {
+        flushChat();
+        setRenamingChat(chat);
+        setChatName(chat.title);
+        setRenameError('');
+    }
+
+    function submitRename(event: {preventDefault: () => void}) {
+        event.preventDefault();
+        if (!renamingChat) return;
+        if (!chatName.trim()) {
+            setRenameError('Enter a chat name.');
+            return;
+        }
+        updateChats(renameChat(chatsRef.current, renamingChat.id, chatName));
+        setRenamingChat(null);
     }
 
     async function loadSelectedModel() {
@@ -548,13 +570,24 @@ export function App() {
                         onClick={newChat} sx={{mb: 2, px: 0.5, textTransform: 'none', fontSize: {xs: 11, sm: 13}}}>
                     New chat
                 </Button>
+                <TextField
+                    fullWidth
+                    size="small"
+                    label="Search chats"
+                    value={chatSearch}
+                    onChange={event => setChatSearch(event.target.value)}
+                    sx={{mb: 1.5}}
+                />
                 <Typography sx={{display: {xs: 'none', sm: 'block'}, fontSize: 12, color: 'text.secondary', mb: 2}}>
                     Text chats are saved in this browser. Images are not saved. Clearing browser data removes history.
                 </Typography>
                 {historyError && <Typography role="alert" sx={{fontSize: 12, color: '#ffb74d', mb: 1}}>{historyError}</Typography>}
                 {!chats.length && <Typography sx={{fontSize: 12, color: 'text.secondary'}}>No saved chats yet.</Typography>}
-                {chats.map(chat => (
-                    <Box key={chat.id} sx={{display: 'flex', alignItems: 'center', mb: 0.5}}>
+                {chats.length > 0 && filterChats(chats, chatSearch).length === 0 && (
+                    <Typography sx={{fontSize: 12, color: 'text.secondary'}}>No matching chats.</Typography>
+                )}
+                {filterChats(chats, chatSearch).map(chat => (
+                    <Box key={chat.id} sx={{display: 'flex', alignItems: 'center', mb: 0.5, flexWrap: {xs: 'wrap', sm: 'nowrap'}}}>
                         <Button
                             disabled={isGenerating}
                             onClick={() => openChat(chat)}
@@ -564,6 +597,10 @@ export function App() {
                         >
                             <Box sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{chat.title}</Box>
                         </Button>
+                        <IconButton aria-label={`Rename ${chat.title}`} disabled={isGenerating} onClick={() => startRename(chat)}
+                                    sx={{p: {xs: 0.5, sm: 1}}}>
+                            <EditOutlined fontSize="small"/>
+                        </IconButton>
                         <IconButton aria-label={`Delete ${chat.title}`} disabled={isGenerating} onClick={() => deleteChat(chat)}
                                     sx={{p: {xs: 0.5, sm: 1}}}>
                             <DeleteOutline fontSize="small"/>
@@ -937,6 +974,25 @@ export function App() {
             </Box>
             </Box>
             </Box>
+            <Dialog open={renamingChat !== null} onClose={() => setRenamingChat(null)} fullWidth maxWidth="xs">
+                <Box component="form" onSubmit={submitRename} sx={{p: 3}}>
+                    <Typography sx={{fontSize: 18, fontWeight: 700, mb: 2}}>Rename chat</Typography>
+                    <TextField
+                        autoFocus
+                        fullWidth
+                        label="Chat name"
+                        value={chatName}
+                        onChange={event => { setChatName(event.target.value); setRenameError(''); }}
+                        error={!!renameError}
+                        helperText={renameError}
+                        inputProps={{maxLength: 100}}
+                    />
+                    <Box sx={{display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2}}>
+                        <Button type="button" onClick={() => setRenamingChat(null)}>Cancel</Button>
+                        <Button type="submit" variant="contained">Save</Button>
+                    </Box>
+                </Box>
+            </Dialog>
             <Drawer
                 anchor="right"
                 open={settingsOpen}

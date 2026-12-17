@@ -13,9 +13,9 @@ HackerNews discussion: https://news.ycombinator.com/item?id=44767775
 - No need to install any program
 - No need to download files to your device (model is cached in browser via [CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage))
 - Site will ask before downloading large files (LLM model) to browser cache
-- Search WebLLM's built-in 4-bit language models, sorted by estimated GPU memory; smaller models are recommended for weaker GPUs. New users start with SmolLM2 360M (16-bit, or 32-bit if shader-f16 is unavailable). Actual memory and download sizes vary by device.
+- Search a curated selection of WebLLM's 4-bit language models, focused on models needing 1.5–3 GB of estimated GPU memory, with smaller options for weaker GPUs. New users start with SmolLM2 360M (16-bit, or 32-bit if shader-f16 is unavailable). Actual memory and download sizes vary by device.
 - Switch models using the button in the message bar. Phi 3.5 Vision can analyze attached images locally, but needs substantially more GPU memory. Other models show images as previews only.
-- Text chat history is saved locally in the browser and shown in the sidebar; start, reopen, or delete chats there. Images are not saved in history or exported. Clearing browser data removes saved chats.
+- Text chat history is saved locally in the browser and shown in the sidebar; start, search, rename, reopen, or delete chats there. Images are not saved in history or exported. Clearing browser data removes saved chats.
 - For a low-end Chromebook, try Llama 3.2 1B (16-bit, estimated 880 MB GPU memory) as a balance of size and capability, or its 32-bit variant if shader-f16 is unavailable (about 1.1 GB). If that fails or is too slow, try SmolLM2 360M. Compatibility and speed depend on the Chromebook and available memory.
 - Hosted on GitHub Pages from this repo - secure, because you can see what you're running
 

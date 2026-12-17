@@ -3,6 +3,7 @@ import type {ChatCompletionMessageParam} from "@mlc-ai/web-llm/lib/openai_api_pr
 export type SavedChat = {
     id: string;
     title: string;
+    titleEdited?: boolean;
     updatedAt: number;
     messages: ChatCompletionMessageParam[];
 };
@@ -23,6 +24,7 @@ export function readChats(storage: Storage): SavedChat[] {
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value) || !value.every(chat =>
         chat && typeof chat.id === 'string' && typeof chat.title === 'string'
+        && (chat.titleEdited === undefined || typeof chat.titleEdited === 'boolean')
         && typeof chat.updatedAt === 'number' && Array.isArray(chat.messages)
         && chat.messages.every((message: unknown) =>
             message && typeof message === 'object'
@@ -41,10 +43,26 @@ export function saveChat(chats: SavedChat[], id: string, messages: ChatCompletio
     });
     if (!textMessages.length) return chats.filter(chat => chat.id !== id);
     const first = textMessages.find(message => message.role === 'user');
-    const title = typeof first?.content === 'string'
+    const previous = chats.find(chat => chat.id === id);
+    const automaticTitle = typeof first?.content === 'string'
         ? first.content.replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat'
         : 'New chat';
-    return [{id, title, updatedAt: Date.now(), messages: textMessages}, ...chats.filter(chat => chat.id !== id)];
+    const title = previous?.titleEdited ? previous.title : automaticTitle;
+    return [{id, title, titleEdited: previous?.titleEdited, updatedAt: Date.now(), messages: textMessages},
+        ...chats.filter(chat => chat.id !== id)];
+}
+
+export function renameChat(chats: SavedChat[], id: string, title: string): SavedChat[] {
+    const trimmed = title.trim();
+    if (!trimmed) throw new Error('Chat name cannot be empty.');
+    return chats.map(chat => chat.id === id ? {...chat, title: trimmed, titleEdited: true} : chat);
+}
+
+export function filterChats(chats: SavedChat[], query: string): SavedChat[] {
+    const search = query.trim().toLocaleLowerCase();
+    if (!search) return chats;
+    return chats.filter(chat => chat.title.toLocaleLowerCase().includes(search)
+        || chat.messages.some(message => messageText(message).toLocaleLowerCase().includes(search)));
 }
 
 export function writeChats(storage: Storage, chats: SavedChat[]) {
