@@ -1,4 +1,4 @@
-import {downloadModel, getModels, interruptPrompt, readDownloadedModels, sendPrompt, unloadModel, VISION_MODEL} from "./LLM.ts";
+import {downloadModel, getModels, interruptPrompt, readDownloadedModels, sendPrompt, VISION_MODEL} from "./LLM.ts";
 import {useEffect, useRef, useState, type ChangeEvent} from "react";
 import type {ModelRecord} from "@mlc-ai/web-llm";
 import {useTypedDispatch, useTypedSelector} from "./redux/store.ts";
@@ -26,7 +26,7 @@ import {
 } from "@mui/material";
 import {AddPhotoAlternate, ArrowUpward, Bolt, ContentCopy, Download, Lock, Memory, AutoAwesome, Settings, WifiOff, Close, DeleteOutline, Stop, Add, EditOutlined} from "@mui/icons-material";
 import Markdown from "react-markdown";
-import {setCriticalError, setDownloadStatus, setMessageHistory} from "./redux/llmSlice.ts";
+import {setCriticalError, setMessageHistory} from "./redux/llmSlice.ts";
 import {isWebGPUok} from "./CheckWebGPU.ts";
 import {filterChats, messageText, readChats, renameChat, saveChat, writeChats, type SavedChat} from "./chatHistory.ts";
 
@@ -138,6 +138,9 @@ export function App() {
     const [isLoadingModel, setIsLoadingModel] = useState(true);
     const modelInfo = models.find(model => model.model_id === selectedModel);
     const [loadFinished, setLoadFinished] = useState(false);
+    const [modelDialogOpen, setModelDialogOpen] = useState(false);
+    const [draftModel, setDraftModel] = useState('');
+    const modelLoadingRef = useRef(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [historyState] = useState(() => {
         try {
@@ -354,35 +357,57 @@ export function App() {
         setRenamingChat(null);
     }
 
-    async function loadSelectedModel() {
-        if (isLoadingModel || !modelInfo || (supportsF16 === false && needsF16(modelInfo))) return;
-        setIsLoadingModel(true);
-        dispatch(setCriticalError(false));
-        try {
-            const loaded = await downloadModel(selectedModel);
-            setLoadFinished(loaded);
-            if (loaded) localStorage.setItem(SELECTED_MODEL_KEY, selectedModel);
-        } catch (error) {
-            reportGenerationError(error);
-        } finally {
-            setIsLoadingModel(false);
-        }
-    }
-
-    async function changeModel() {
-        if (isLoadingModel || isGenerating) return;
-        setSettingsOpen(false);
+    async function loadSelectedModel(id = selectedModel) {
+        const target = models.find(model => model.model_id === id);
+        if (modelLoadingRef.current || isLoadingModel || !target || (supportsF16 === false && needsF16(target))) return;
+        modelLoadingRef.current = true;
         setIsLoadingModel(true);
         setLoadFinished(false);
         dispatch(setCriticalError(false));
         try {
-            await unloadModel();
+            const loaded = await downloadModel(id);
+            setLoadFinished(loaded);
+            if (loaded) {
+                setSelectedModel(id);
+                setModelDialogOpen(false);
+                localStorage.setItem(SELECTED_MODEL_KEY, id);
+            }
         } catch (error) {
             reportGenerationError(error);
         } finally {
-            dispatch(setDownloadStatus('waiting'));
+            modelLoadingRef.current = false;
             setIsLoadingModel(false);
         }
+    }
+
+    function changeModel() {
+        if (isLoadingModel || isGenerating) return;
+        dispatch(setCriticalError(false));
+        setDraftModel(selectedModel);
+        setModelDialogOpen(true);
+    }
+
+    function modelPicker(value: string, onSelect: (id: string) => void) {
+        const current = models.find(model => model.model_id === value);
+        if (!current) return null;
+        return (
+            <Autocomplete
+                fullWidth
+                options={models}
+                value={current}
+                disableClearable
+                groupBy={modelGroup}
+                getOptionLabel={model => `${modelLabel(model)}${model.vram_required_MB ? ` · ~${formatSize(Math.ceil(model.vram_required_MB))} GPU memory` : ''}`}
+                getOptionDisabled={model => supportsF16 === false && needsF16(model)}
+                isOptionEqualToValue={(a, b) => a.model_id === b.model_id}
+                onChange={(_, model) => {
+                    onSelect(model.model_id);
+                    dispatch(setCriticalError(false));
+                }}
+                renderInput={params => <TextField {...params} label="Search models" />}
+                sx={{mb: 0.5, '& .MuiOutlinedInput-root': {borderRadius: '10px', bgcolor: '#15181f'}}}
+            />
+        );
     }
 
     function getConversationMarkdown() {
@@ -433,7 +458,9 @@ export function App() {
             setActiveChatId(id);
         }
         if (pendingImages.length) {
-            setImagesByMessage(current => ({...current, [messageHistory.length]: pendingImages}));
+            setImagesByMessage(current => ({...current, [messageHistory.length]: pendingImages.map(image => ({
+                ...image, analyzed: selectedModel === VISION_MODEL,
+            }))}));
             setPendingImages([]);
         }
         setIsGenerating(true);
@@ -683,25 +710,7 @@ export function App() {
                             </Box>
                             {!isLoadingModel && modelInfo && (
                                 <Box sx={{mb: 2}}>
-                                    <Autocomplete
-                                        fullWidth
-                                        options={models}
-                                        value={modelInfo}
-                                        disableClearable
-                                        groupBy={modelGroup}
-                                        getOptionLabel={model => `${modelLabel(model)}${model.vram_required_MB ? ` · ~${formatSize(Math.ceil(model.vram_required_MB))} GPU memory` : ''}`}
-                                        getOptionDisabled={model => supportsF16 === false && needsF16(model)}
-                                        isOptionEqualToValue={(a, b) => a.model_id === b.model_id}
-                                        onChange={(_, model) => {
-                                            setSelectedModel(model.model_id);
-                                            dispatch(setCriticalError(false));
-                                        }}
-                                        renderInput={params => <TextField {...params} label="Search models" />}
-                                        sx={{
-                                            mb: 0.5,
-                                            '& .MuiOutlinedInput-root': {borderRadius: '10px', bgcolor: '#15181f'},
-                                        }}
-                                    />
+                                    {modelPicker(selectedModel, setSelectedModel)}
                                     <Typography sx={{fontSize: 12, color: 'text.secondary', mt: 1}}>
                                         GPU memory is an estimate, not the download size. Smaller models generally run faster; actual requirements vary. The first download may be large.
                                     </Typography>
@@ -925,7 +934,7 @@ export function App() {
                                 type="button"
                                 aria-label="Change model"
                                 disabled={!loadFinished || isGenerating || isLoadingModel}
-                                onClick={() => void changeModel()}
+                                onClick={changeModel}
                                 startIcon={<Memory/>}
                                 sx={{
                                     flexShrink: 0,
@@ -974,6 +983,43 @@ export function App() {
             </Box>
             </Box>
             </Box>
+            <Dialog
+                open={modelDialogOpen}
+                onClose={isLoadingModel ? undefined : () => setModelDialogOpen(false)}
+                fullWidth
+                maxWidth="sm"
+                aria-labelledby="change-model-title"
+            >
+                <Box sx={{p: 3}}>
+                    <Typography id="change-model-title" sx={{fontSize: 18, fontWeight: 700, mb: 1}}>Change model</Typography>
+                    <Typography sx={{fontSize: 12, color: 'text.secondary', mb: 2}}>
+                        Choose a model, then load it. Your conversation stays open; a new model may need a download.
+                    </Typography>
+                    {isLoadingModel ? (
+                        <>
+                            <Typography role="status" sx={{fontSize: 12, mb: 1}}>{downloadStatus}</Typography>
+                            <LinearProgress/>
+                        </>
+                    ) : (
+                        <>
+                            {modelPicker(draftModel, setDraftModel)}
+                            {supportsF16 === false && (
+                                <Typography sx={{fontSize: 12, color: '#ffb74d', mt: 1}}>
+                                    This GPU lacks shader-f16. Choose a 32-bit model; 16-bit models are disabled.
+                                </Typography>
+                            )}
+                            {criticalError && <Typography role="alert" color="error" sx={{fontSize: 12, mt: 1}}>{criticalError}</Typography>}
+                            <Box sx={{display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2}}>
+                                <Button onClick={() => setModelDialogOpen(false)}>Cancel</Button>
+                                <Button variant="contained" disabled={loadFinished && draftModel === selectedModel}
+                                        onClick={() => void loadSelectedModel(draftModel)}>
+                                    Load model
+                                </Button>
+                            </Box>
+                        </>
+                    )}
+                </Box>
+            </Dialog>
             <Dialog open={renamingChat !== null} onClose={() => setRenamingChat(null)} fullWidth maxWidth="xs">
                 <Box component="form" onSubmit={submitRename} sx={{p: 3}}>
                     <Typography sx={{fontSize: 18, fontWeight: 700, mb: 2}}>Rename chat</Typography>
